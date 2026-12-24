@@ -1,0 +1,30 @@
+# Ansicht vom Typ „Panel (eine Karte)“, alle Namen und Orte sind ausgedacht.
+type: panel
+title: Wochenende
+path: wochenende
+icon: mdi:calendar-weekend
+cards:
+  - type: custom:ha-weekend-card
+    theme: auto
+    town: Musterstadt
+    weather: weather.forecast_home
+    family:
+      - { entity: calendar.familie, name: Familie, color: "#8C939C" }
+      - { entity: calendar.mia, name: Mia, color: "#6FA38C", hide: [Mittagessen] }
+      - { entity: calendar.leo, name: Leo, color: "#C98572" }
+    codes: { M: Mia, L: Leo }
+    events:
+      - { entity: calendar.kinder, name: Familienkalender }
+      - { entity: sensor.termine_stadt, name: Stadt Musterstadt }
+      - { entity: sensor.termine_nachbarstadt, name: Nachbarstadt, category: "Kinder|Famil" }
+      - { entity: calendar.maerkte, name: Marktkalender, kind: markt }
+    shopping: todo.einkauf
+    fuel: e10
+    waste: calendar.abfall
+    open_sundays:
+      - { date: "2027-03-21", place: Innenstadt, hours: 13 bis 18 }
+    places:
+      - { name: Wildgehege, town: Lindenau, at: [51.05, 10.08], where: draußen, icon: tiere }
+      - { name: Burgruine, town: Bergdorf, at: [51.09, 9.9], where: draußen, icon: burg, age: 4, season: "4-10" }
+      - { name: Hallenbad, town: Musterstadt, at: [51.02, 9.98], where: drinnen, icon: schwimmen }
+      - { name: Naturmuseum, town: Musterstadt, at: [50.98, 10.05], where: drinnen, icon: museum, note: Montags geschlossen. }
