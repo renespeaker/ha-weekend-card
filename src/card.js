@@ -24,7 +24,7 @@ import {
   cheapest,
 } from './logic.js';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -565,7 +565,7 @@ class HaWeekendCard extends HTMLElement {
       title = `${o.name}: alles auf einen Blick`;
       body = `<div class="l">${o.list.map((e) => this._event(e, true)).join('')}</div>`;
     }
-    return `<div class="veil"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${body}<div class="f"><span>${esc(foot)}</span><button class="x" id="close">${ic('close')}Schließen</button></div></div></div>`;
+    return `<div class="veil"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${body}<div class="f"><span>${esc([foot, `Karte ${VERSION}`].filter(Boolean).join(', '))}</span><button class="x" id="close">${ic('close')}Schließen</button></div></div></div>`;
   }
 
   _foot(days, now) {
