@@ -346,7 +346,10 @@ export function rnd(text) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** `n` Ideen passend zum Wetter: Nahes bevorzugt, jede Art einmal, bei wenig freier Zeit nichts Weites. */
+/**
+ * Alle Ideen passend zum Wetter, sortiert zum Blättern: Nahes bevorzugt, bei wenig freier Zeit nichts Weites,
+ * auf jeder Seite (`n` Stück) möglichst jede Art nur einmal.
+ */
 export function ideas(places, { day, weather, free, home, n = 3, not = [] }) {
   const key = dayKey(day.getTime());
   const month = day.getMonth() + 1;
@@ -359,10 +362,15 @@ export function ideas(places, { day, weather, free, home, n = 3, not = [] }) {
     .sort((a, b) => b.s - a.s)
     .map((x) => x.p);
   const out = [];
-  for (const once of [true, false]) for (const p of all) {
-    if (out.length >= n) break;
-    if (out.includes(p) || (once && p.icon && out.some((o) => o.icon === p.icon))) continue;
-    out.push(p);
+  while (all.length) {
+    const page = [];
+    for (const once of [true, false]) for (const p of [...all]) {
+      if (page.length >= n) break;
+      if (once && p.icon && page.some((o) => o.icon === p.icon)) continue;
+      page.push(p);
+      all.splice(all.indexOf(p), 1);
+    }
+    out.push(...page);
   }
   return out;
 }

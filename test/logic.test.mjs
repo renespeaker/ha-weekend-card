@@ -103,10 +103,10 @@ test('Alter, Ort und Titelvergleich', () => {
 test('Ideen: passend zum Wetter, zur Jahreszeit, gemischt und stabil', () => {
   const p = L.readPlaces([...CONFIG.places, { name: 'Freibad', at: '51,10', where: 'draußen', icon: 'schwimmen', season: '6-8' }]);
   const o = { day: sat, weather: { inside: false }, free: { start: 0, end: 6 * L.HOUR }, home: { lat: 51, lon: 10 } };
-  const a = L.ideas(p, o);
+  const a = L.ideas(p, o).slice(0, 3);
   assert.deepEqual(a.map((x) => x.where), ['out', 'out', 'out']);
   assert.ok(!a.some((x) => x.name === 'Freibad'));
-  assert.deepEqual(L.ideas(p, o), a);
+  assert.deepEqual(L.ideas(p, o).slice(0, 3), a);
   assert.ok(L.ideas(p, { ...o, weather: { inside: true } }).every((x) => x.where === 'in'));
   assert.throws(() => L.readPlaces([{ name: 'X', where: 'oben' }]), /where/);
 });
@@ -133,4 +133,13 @@ test('Tanken: günstigste offene Tankstelle', () => {
   const b = L.cheapest(hass, { fuel: 'e10' });
   assert.equal(b.price, 1.7);
   assert.equal(b.fuel, 'E10');
+});
+
+test('Ideen zum Blättern: jedes Ziel genau einmal, jede Seite gemischt', () => {
+  const icons = ['tiere', 'tiere', 'tiere', 'burg', 'burg', 'park', 'park'];
+  const p = L.readPlaces(icons.map((icon, i) => ({ name: `Z${i}`, at: [51, 10 + i / 100], where: 'draußen', icon })));
+  const l = L.ideas(p, { day: sat, weather: { inside: false }, free: null, home: { lat: 51, lon: 10 } });
+  assert.equal(new Set(l.map((x) => x.name)).size, 7);
+  assert.equal(new Set(l.slice(0, 3).map((x) => x.icon)).size, 3);
+  assert.equal(new Set(l.slice(3, 6).map((x) => x.icon)).size, 3);
 });

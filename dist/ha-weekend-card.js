@@ -348,7 +348,10 @@ function rnd(text) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** `n` Ideen passend zum Wetter: Nahes bevorzugt, jede Art einmal, bei wenig freier Zeit nichts Weites. */
+/**
+ * Alle Ideen passend zum Wetter, sortiert zum Blättern: Nahes bevorzugt, bei wenig freier Zeit nichts Weites,
+ * auf jeder Seite (`n` Stück) möglichst jede Art nur einmal.
+ */
 function ideas(places, { day, weather, free, home, n = 3, not = [] }) {
   const key = dayKey(day.getTime());
   const month = day.getMonth() + 1;
@@ -361,10 +364,15 @@ function ideas(places, { day, weather, free, home, n = 3, not = [] }) {
     .sort((a, b) => b.s - a.s)
     .map((x) => x.p);
   const out = [];
-  for (const once of [true, false]) for (const p of all) {
-    if (out.length >= n) break;
-    if (out.includes(p) || (once && p.icon && out.some((o) => o.icon === p.icon))) continue;
-    out.push(p);
+  while (all.length) {
+    const page = [];
+    for (const once of [true, false]) for (const p of [...all]) {
+      if (page.length >= n) break;
+      if (once && p.icon && page.some((o) => o.icon === p.icon)) continue;
+      page.push(p);
+      all.splice(all.indexOf(p), 1);
+    }
+    out.push(...page);
   }
   return out;
 }
@@ -430,10 +438,12 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
+const TURN_BACK = 5 * 60000;
+const PER_PAGE = 3;
 const STORE = 'ha-weekend-card';
 const RELOAD = 15 * 60000; // Kalender aus Home Assistant neu lesen
 const WEATHER_EVERY = HOUR;
@@ -450,6 +460,8 @@ const P = {
   rain: '<path d="M7 15a4 4 0 0 1 .3-8 5.500 5.500 0 0 1 10.400 1.300A3.400 3.400 0 0 1 17.500 15z"/><path stroke="var(--rain)" d="M8.500 18l-1 3M12.500 18l-1 3M16.500 18l-1 3"/>',
   snow: '<path d="M7 15a4 4 0 0 1 .3-8 5.500 5.500 0 0 1 10.400 1.300A3.400 3.400 0 0 1 17.500 15z"/><path stroke="var(--rain)" stroke-width="2.600" d="M8 19h.01M12 18.500h.01M16 19h.01M10 21.500h.01M14 21.500h.01"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  next: '<path d="M9 5l7 7-7 7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   tiere: '<path d="M12 21c-2.500 0-3.500-2-3.500-4.500S9.500 12 12 12s3.500 2 3.500 4.500S14.500 21 12 21zM10 12C7 11 5 8 5.500 3.500M14 12c3-1 5-4 4.500-8.500M6 8 3 6.500M18 8l3-1.500"/>',
   spielplatz: '<path d="M4 21V8l5-4v17M9 7h5l6 13M4 12h5M4 16h5"/>',
@@ -524,7 +536,10 @@ h3 em{float:right;font-style:normal;font-weight:600;font-size:13px;letter-spacin
 .grp{flex:1;display:flex;flex-direction:column;min-height:0}
 .grp+.grp{border-top:1px solid var(--line);padding-top:14px;margin-top:12px}
 .gh{display:flex;align-items:center;margin:0 0 4px;flex:none;height:30px}.gh b{font-size:18px}
-.more{margin-left:auto;font-size:13px;font-weight:600;color:var(--muted);height:44px;padding:0 0 0 20px}
+.more,.turn button{height:38px;border:1px solid var(--border);border-radius:10px;font-size:13px;font-weight:600}
+.more{margin-left:auto;padding:0 12px}
+.turn{margin-left:auto;display:flex;gap:8px}
+.turn button{width:44px;display:grid;place-items:center}.turn svg{width:20px;height:20px;stroke-width:2.2}
 .e{flex:1 1 0;min-height:0;display:grid;grid-template-columns:52px minmax(0,1fr);column-gap:10px;align-content:center;border-top:1px solid var(--line);max-height:120px;width:100%}
 .gh+.e{border-top:0}
 .e .h{font-weight:700;font-size:16px;line-height:1.3}
@@ -692,6 +707,10 @@ class HaWeekendCard extends HTMLElement {
     if (!this._root) return;
     const now = this._now().getTime();
     if (this._open && now > this._until) this._show(null);
+    if (this._page && !this._open && now > this._turned + TURN_BACK) {
+      this._page = null; // nach einer Pause wieder die ersten Vorschläge
+      this._queue();
+    }
     this._work();
     const minute = Math.floor(now / 60000);
     if (minute !== this._minute) {
@@ -814,17 +833,19 @@ class HaWeekendCard extends HTMLElement {
     this._queue();
   }
 
-  /** Fahrzeiten der gezeigten Ideen nacheinander über Waze holen; nach einem Fehler eine halbe Stunde Pause. */
+  /** Fahrzeiten der gerade gezeigten Ideen nacheinander über Waze holen; nach einem Fehler eine halbe Stunde Pause. */
   async _drives(list) {
+    this._want = list;
     const now = this._now().getTime();
     const home = this._home();
     const h = this._hass;
     if (this._config.travel !== 'waze' || this._driving || !home || !h || !h.callWS || now < (this._drivePause || 0)) return;
     if (!(h.services && h.services.waze_travel_time && h.services.waze_travel_time.get_travel_times)) return;
-    const need = list.filter((p) => Number.isFinite(p.lat) && !(this._drive[p.name] && now - this._drive[p.name].t < DRIVE_FOR));
-    if (!need.length) return;
+    const next = () => this._want.find((p) => Number.isFinite(p.lat) && !(this._drive[p.name] && this._now().getTime() - this._drive[p.name].t < DRIVE_FOR));
+    if (!next()) return;
     this._driving = true;
-    for (const p of need) {
+    await sleep(700); // beim schnellen Blättern nicht jede Seite abfragen
+    for (let p = next(); p; p = next()) {
       try {
         const r = await h.callWS({ type: 'call_service', domain: 'waze_travel_time', service: 'get_travel_times', service_data: { origin: `${home.lat},${home.lon}`, destination: `${p.lat},${p.lon}`, region: this._config.region }, return_response: true });
         const min = Math.min(...((r && r.response && r.response.routes) || []).map((x) => Number(x.duration)).filter((x) => x > 0));
@@ -848,6 +869,14 @@ class HaWeekendCard extends HTMLElement {
     const path = ev.composedPath();
     if (path.some((n) => n.id === 'again')) {
       this._check();
+      return;
+    }
+    const turn = path.find((n) => n.dataset && n.dataset.turn !== undefined);
+    if (turn) {
+      const [day, step] = turn.dataset.turn.split('|');
+      this._page = { ...this._page, [day]: ((this._page && this._page[day]) || 0) + Number(step) };
+      this._turned = this._now().getTime();
+      this._queue();
       return;
     }
     const b = path.find((n) => n.dataset && n.dataset.i !== undefined);
@@ -996,8 +1025,13 @@ class HaWeekendCard extends HTMLElement {
     for (const x of days) {
       x.pick = pick(x.all, 3, shown);
       shown = shown.concat(x.pick);
-      x.ideas = x.past ? [] : ideas(this._places, { day: x.day, weather: x.weather, free: x.free, home, not: used });
-      used = used.concat(x.ideas.map((p) => p.name));
+      const all = x.past ? [] : ideas(this._places, { day: x.day, weather: x.weather, free: x.free, home, n: PER_PAGE, not: used });
+      // Nur die erste Seite zählt als vergeben, sonst würde Blättern am Samstag den Sonntag umsortieren.
+      used = used.concat(all.slice(0, PER_PAGE).map((p) => p.name));
+      x.key = dayKey(x.day.getTime());
+      x.pages = Math.ceil(all.length / PER_PAGE);
+      const page = ((((this._page && this._page[x.key]) || 0) % x.pages) + x.pages) % x.pages || 0;
+      x.ideas = all.slice(page * PER_PAGE, (page + 1) * PER_PAGE);
     }
     const picked = days.flatMap((x) => x.ideas);
 
@@ -1021,7 +1055,7 @@ class HaWeekendCard extends HTMLElement {
       ? days.map((x) => `<div class="grp"><div class="gh"><b>${x.name}</b>${x.all.length > x.pick.length ? `<button class="more" ${this._tap({ type: 'list', name: x.name, list: x.all })}>${x.all.length - x.pick.length} weitere</button>` : ''}</div>${x.pick.length ? x.pick.map((e) => this._event(e)).join('') : `<div class="empty">${!this._ready ? 'Lädt …' : x.past ? 'Schon vorbei.' : 'Nichts gefunden.'}</div>`}</div>`).join('')
       : '<div class="empty">Noch keine Quellen eingetragen (events).</div>';
     const wohin = this._places.length
-      ? days.map((x) => `<div class="grp"><div class="gh"><b>${x.name}${x.weather && !x.past ? (x.weather.inside ? ' drinnen' : ' raus') : ''}</b></div>${x.ideas.length ? x.ideas.map((p) => this._idea(p)).join('') : `<div class="empty">${x.past ? 'Schon vorbei.' : 'Kein passendes Ziel.'}</div>`}</div>`).join('')
+      ? days.map((x) => `<div class="grp"><div class="gh"><b>${x.name}${x.weather && !x.past ? (x.weather.inside ? ' drinnen' : ' raus') : ''}</b>${x.pages > 1 ? `<span class="turn"><button data-turn="${x.key}|-1" aria-label="Vorige Ideen für ${x.name}">${ic('back')}</button><button data-turn="${x.key}|1" aria-label="Weitere Ideen für ${x.name}">${ic('next')}</button></span>` : ''}</div>${x.ideas.length ? x.ideas.map((p) => this._idea(p)).join('') : `<div class="empty">${x.past ? 'Schon vorbei.' : 'Kein passendes Ziel.'}</div>`}</div>`).join('')
       : '<div class="empty">Noch keine Ausflugsziele eingetragen (places).</div>';
     const timed = picked.length && picked.every((p) => this._drive[p.name]);
 

@@ -39,6 +39,9 @@ export const CONFIG = {
     { name: 'Burgruine', town: 'Bergdorf', at: [51.09, 9.9], where: 'draußen', icon: 'burg', age: 4 },
     { name: 'Hallenbad', town: 'Musterstadt', at: [51.02, 9.98], where: 'drinnen', icon: 'schwimmen' },
     { name: 'Naturmuseum', town: 'Musterstadt', at: [50.98, 10.05], where: 'drinnen', icon: 'museum', age: 3 },
+    { name: 'Waldlehrpfad', town: 'Bergdorf', at: [51.08, 9.92], where: 'draußen', icon: 'natur' },
+    { name: 'Ziegenhof', town: 'Lindenau', at: [51.07, 10.1], where: 'draußen', icon: 'bauernhof' },
+    { name: 'Spielzeugmuseum', town: 'Bergdorf', at: [51.1, 9.88], where: 'drinnen', icon: 'museum', age: 5 },
     { name: 'Tobehalle', town: 'Lindenau', at: [51.06, 10.09], where: 'drinnen', icon: 'toben' },
   ],
 };

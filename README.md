@@ -12,7 +12,7 @@ Gleiches Aussehen wie die anderen Wall-Panel-Karten, siehe [docs/design-system.m
 
 - **Links Samstag und Sonntag** von 8 bis 20 Uhr: eigene Termine, Wetterstreifen (Gelb = Sonne, Blau = Regen) und das größte freie Zeitfenster.
 - **Was ist los:** bis zu drei Veranstaltungen je Tag aus Kalendern und Feeds, höchstens ein Markt, solange es anderes gibt. Doppelte erscheinen einmal. Kurse, Beratungen, Dauerausstellungen und alles ab 19 Uhr bleiben draußen. Jede wird mit den eigenen Terminen verglichen („passt in eure freie Zeit“). „Weitere“ öffnet die ganze Liste.
-- **Ideen zum Wetter:** je Tag drei Ausflugsziele aus der eigenen Liste, drinnen oder draußen je nach Wetter, passend zur Jahreszeit und jede Woche andere, mit Fahrzeit.
+- **Ideen zum Wetter:** je Tag drei Ausflugsziele aus der eigenen Liste, drinnen oder draußen je nach Wetter, passend zur Jahreszeit und jede Woche andere, mit Fahrzeit. Die Pfeile blättern durch alle passenden Ziele; nach fünf Minuten stehen wieder die ersten da.
 - **Unten:** Einkaufsliste, günstigste offene Tankstelle, ob Geschäfte offen sind (Feiertage, verkaufsoffene Sonntage) und die nächste Müllabholung.
 - **Antippen** öffnet Einzelheiten. Sie schließen sich nach 90 Sekunden von selbst.
 - **Aktuell bleiben:** Alle paar Stunden und über den Knopf neben der Uhr lässt die Karte die Quellen neu abrufen.
