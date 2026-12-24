@@ -43,7 +43,7 @@ Von Montag an zeigt sie das kommende Wochenende, am Samstag und Sonntag das lauf
 | `travel` | `waze` (Standard) oder `aus`; `region` ist die Waze-Region, Standard `eu` |
 | `holidays_west` | `false`, wo Fronleichnam und Allerheiligen keine Feiertage sind |
 | `title` | Überschrift |
-| `theme` | `light` (Standard), `dark` oder `auto` (folgt Home Assistant) |
+| `theme` | `auto` (Standard, folgt Home Assistant), `light` oder `dark` |
 
 Zeichen für `places`: `tiere`, `spielplatz`, `natur`, `schwimmen`, `museum`, `burg`, `toben`, `bauernhof`, `park`.
 

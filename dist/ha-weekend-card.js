@@ -430,7 +430,7 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -565,7 +565,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 class HaWeekendCard extends HTMLElement {
   setConfig(config) {
-    const c = { theme: 'light', title: 'Wochenende', refresh: 4, travel: 'waze', region: 'eu', holidays_west: true, hide: [], show: [], ...(config || {}) };
+    const c = { theme: 'auto', title: 'Wochenende', refresh: 4, travel: 'waze', region: 'eu', holidays_west: true, hide: [], show: [], ...(config || {}) };
     this._family = [].concat(c.family || []).map((x, i) => {
       const o = typeof x === 'string' ? { entity: x } : { ...x };
       if (!/^calendar\./.test(o.entity || '')) throw new Error('ha-weekend-card: Unter "family" stehen Kalender (entity: calendar.…)');
@@ -968,7 +968,8 @@ class HaWeekendCard extends HTMLElement {
     out.push(['shop', 'Geschäfte', s.title, s.text]);
     if (this._wasteCals.length) {
       const w = waste(this._wasteCals.flatMap((id) => this._byCal[id] || []), now);
-      out.push(['bin', 'Müll', w ? w.title : 'Keine Abholung', w ? w.text : 'in den nächsten Tagen']);
+      const lost = this._wasteCals.every((id) => this._down.has(id));
+      out.push(['bin', 'Müll', w ? w.title : lost ? 'Kein Empfang' : 'Keine Abholung', w ? w.text : lost ? 'Kalender nicht lesbar' : 'in den nächsten Tagen']);
     }
     return `<section class="foot" style="grid-template-columns:repeat(${out.length},minmax(0,1fr))">${out.map((f) => `<div class="c">${ic(f[0])}<div><h3>${f[1]}</h3><b class="cut">${esc(f[2])}</b><span>${esc(f[3])}</span></div></div>`).join('')}</section>`;
   }
