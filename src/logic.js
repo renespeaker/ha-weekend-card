@@ -1,0 +1,428 @@
+// Reine Logik ohne DOM: Wochenende, Wetter, freie Zeit, Veranstaltungen, Ausflugsideen.
+
+export const HOUR = 3600000;
+export const two = (n) => String(n).padStart(2, '0');
+export const hm = (t) => { const d = new Date(t); return `${d.getHours()}:${two(d.getMinutes())}`; };
+export const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+export const at = (day, hours) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(hours), Math.round((hours % 1) * 60)).getTime();
+const shift = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+/** Samstag und Sonntag, um die es gerade geht: am Wochenende das laufende, sonst das nächste. */
+export function weekend(now) {
+  const d = new Date(now);
+  const wd = d.getDay();
+  const sat = shift(d, wd === 0 ? -1 : 6 - wd);
+  return [sat, shift(sat, 1)];
+}
+
+/* ---------- Feiertage ---------- */
+
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+
+/** Name des bundesweiten Feiertags (dazu Fronleichnam und Allerheiligen, wenn `west`) oder ''. */
+export function holiday(day, west = true) {
+  const y = day.getFullYear();
+  const k = `${day.getDate()}.${day.getMonth() + 1}.`;
+  const fixed = { '1.1.': 'Neujahr', '1.5.': 'Tag der Arbeit', '3.10.': 'Tag der Deutschen Einheit', '25.12.': '1. Weihnachtstag', '26.12.': '2. Weihnachtstag', ...(west ? { '1.11.': 'Allerheiligen' } : {}) };
+  if (fixed[k]) return fixed[k];
+  const e = easter(y);
+  const move = { [-2]: 'Karfreitag', 0: 'Ostersonntag', 1: 'Ostermontag', 39: 'Christi Himmelfahrt', 49: 'Pfingstsonntag', 50: 'Pfingstmontag', ...(west ? { 60: 'Fronleichnam' } : {}) };
+  for (const [n, name] of Object.entries(move)) if (dayKey(shift(e, Number(n))) === dayKey(day)) return name;
+  return '';
+}
+
+/* ---------- Kalender ---------- */
+
+/** Termin aus der Kalender-Schnittstelle von Home Assistant vereinheitlichen. */
+export function normEvent(x) {
+  if (!x || !x.start) return null;
+  const allDay = !x.start.dateTime;
+  const p = (v) => (v && v.dateTime ? Date.parse(v.dateTime) : v && v.date ? new Date(`${v.date}T00:00`).getTime() : NaN);
+  const start = p(x.start);
+  let end = p(x.end);
+  if (!Number.isFinite(start)) return null;
+  if (!Number.isFinite(end) || end < start) end = start;
+  return { title: String(x.summary || '').trim(), start, end, allDay, location: String(x.location || ''), description: String(x.description || '') };
+}
+
+const has = (text, words) => (words || []).some((w) => w && text.toLowerCase().includes(String(w).toLowerCase()));
+
+/** Eigene Termine eines Tages: Kürzel vor dem Doppelpunkt werden zu Namen, Doppeltes fällt weg. */
+export function familyDay(byCal, cals, codes, day) {
+  const from = at(day, 0);
+  const to = at(shift(day, 1), 0);
+  const out = [];
+  const seen = new Map();
+  cals.forEach((c) => {
+    for (const e of byCal[c.entity] || []) {
+      if (e.start >= to || (e.end <= from && !(e.start === e.end && e.start >= from)) || !e.title || has(e.title, c.hide)) continue;
+      let title = e.title;
+      let who = c.name || '';
+      const m = title.match(/^([A-ZÄÖÜ]{1,2}(?:\s*[,+&]\s*[A-ZÄÖÜ]{1,2})*)\s*:\s*(.+)$/);
+      if (m) {
+        const names = m[1].split(/\s*[,+&]\s*/).map((k) => (codes || {})[k]);
+        if (names.every(Boolean)) {
+          title = m[2];
+          who = names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names[names.length - 1]}` : names[0];
+        }
+      }
+      const key = `${title.toLowerCase()}|${e.start}`;
+      if (seen.has(key)) continue;
+      const own = cals.find((x) => x.name && x.name === who);
+      const item = { ...e, title, who, color: (own || c).color, whole: e.allDay || (e.start <= from && e.end >= to) };
+      seen.set(key, item);
+      out.push(item);
+    }
+  });
+  return out.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+/** Überschneidende Termine nebeneinander legen: lane = Spalte, lanes = Anzahl Spalten der Gruppe. */
+export function lanes(events) {
+  let group = [];
+  let until = -Infinity;
+  const close = () => { const n = Math.max(1, ...group.map((e) => e.lane + 1)); group.forEach((e) => { e.lanes = n; }); group = []; };
+  const out = events.map((e) => ({ ...e }));
+  for (const e of out) {
+    if (e.start >= until) { close(); until = -Infinity; }
+    const taken = new Set(group.filter((g) => g.end > e.start).map((g) => g.lane));
+    e.lane = 0;
+    while (taken.has(e.lane)) e.lane += 1;
+    group.push(e);
+    until = Math.max(until, e.end);
+  }
+  close();
+  return out;
+}
+
+/** Die längste Lücke zwischen 9 und 18:30 Uhr, am laufenden Tag erst ab jetzt. */
+export function freeTime(events, day, now) {
+  let t = at(day, 9);
+  const stop = at(day, 18.5);
+  if (now > t) t = Math.ceil(now / (HOUR / 2)) * (HOUR / 2);
+  let best = null;
+  const take = (a, b) => { if (b - a >= 1.5 * HOUR && (!best || b - a > best.end - best.start)) best = { start: a, end: b }; };
+  for (const e of events.filter((x) => !x.whole).sort((a, b) => a.start - b.start)) {
+    if (e.end <= t) continue;
+    if (e.start >= stop) break;
+    take(t, e.start);
+    t = Math.max(t, e.end);
+  }
+  take(t, stop);
+  if (best) best.whole = best.start <= at(day, 9) && best.end >= stop;
+  return best;
+}
+
+/* ---------- Wetter ---------- */
+
+/** Stundenwerte von Open-Meteo auf einen Tag zusammenfassen (8 bis 20 Uhr, nass = Regen wahrscheinlich). */
+export function weatherDay(hourly, day) {
+  if (!hourly || !hourly.time) return null;
+  const k = dayKey(day.getTime());
+  const h = [];
+  hourly.time.forEach((t, i) => {
+    if (String(t).slice(0, 10) !== k) return;
+    const hour = Number(String(t).slice(11, 13));
+    const temp = hourly.temperature_2m[i];
+    if (temp === null || temp === undefined) return;
+    // Niederschlag und Wahrscheinlichkeit gelten für die Stunde davor, deshalb der nächste Wert.
+    const mm = Number((hourly.precipitation || [])[i + 1]) || 0;
+    const prob = (hourly.precipitation_probability || [])[i + 1];
+    const code = Number((hourly.weather_code || [])[i]);
+    const wet = mm >= 0.2 && !(prob < 40);
+    const snow = wet && temp <= 1.5;
+    h.push({ hour, temp, wet, snow, sun: !wet && code <= 2 });
+  });
+  const d = h.filter((x) => x.hour >= 8 && x.hour < 20);
+  if (!d.length) return null;
+  const core = d.filter((x) => x.hour >= 10 && x.hour < 17);
+  const wet = d.filter((x) => x.wet);
+  const max = Math.round(Math.max(...d.map((x) => x.temp)));
+  const snow = wet.length > 0 && wet.every((x) => x.snow);
+  const rain = snow ? 'Schnee' : 'Regen';
+  let text = 'trocken';
+  if (wet.length >= 9) text = rain;
+  else if (wet.length) {
+    const first = wet[0].hour;
+    const last = wet[wet.length - 1].hour + 1;
+    if (first <= 8) text = `${rain} bis ${last}`;
+    else if (last >= 20) text = `${rain} ab ${first}`;
+    else text = wet.length === last - first ? `${rain} ${first} bis ${last}` : 'Schauer';
+  }
+  const suns = core.filter((x) => x.sun).length;
+  const inside = core.filter((x) => x.wet && !x.snow).length >= 3 || max < 3 && !snow;
+  return { hours: h.filter((x) => x.hour >= 8 && x.hour <= 20), max, text, inside, snow, icon: snow ? 'snow' : core.filter((x) => x.wet).length >= 2 ? 'rain' : suns >= 3 ? 'sun' : 'cloud' };
+}
+
+/** Rückfall: Tageswerte der Wetter-Entität. */
+export function weatherDaily(list, day) {
+  const f = (list || []).find((x) => dayKey(Date.parse(x.datetime)) === dayKey(day.getTime()));
+  if (!f) return null;
+  const c = String(f.condition || '');
+  const snow = c === 'snowy';
+  const wet = /rain|pour|lightning|hail/.test(c);
+  const max = Math.round(f.temperature);
+  return { hours: [], max, text: snow ? 'Schnee' : wet ? 'Regen' : 'trocken', inside: wet || max < 3 && !snow, snow, icon: snow ? 'snow' : wet ? 'rain' : /sunny|partly/.test(c) ? 'sun' : 'cloud' };
+}
+
+/** Satz im Kopf: „Samstag raus, Sonntag drinnen“. */
+export function advice(a, b) {
+  if (!a && !b) return '';
+  const w = (x) => (x.inside ? 'drinnen' : 'raus');
+  if (a && b) return w(a) === w(b) ? `Beide Tage ${a.inside ? 'eher drinnen' : 'raus'}` : `Samstag ${w(a)}, Sonntag ${w(b)}`;
+  return a ? `Samstag ${w(a)}` : `Sonntag ${w(b)}`;
+}
+
+/* ---------- Veranstaltungen ---------- */
+
+// Kurse, Beratung, Angebote nur für Erwachsene: kein Ausflug fürs Wochenende.
+const NOT_FUN = /\bkurse?\b|\w*kurs\b|training|workout|lernförderung|nachhilfe|selbstverteidigung|gesprächs(abend|kreis)|selbsthilfe|beratung|sprechtag|sprechstunde|informations(abend|tag|veranstaltung)|infoabend|elternabend|studien|berufskolleg|berufsorient|mütter-väter|eltern-kind-café|stillcafé|trauer|abgesagt|entfällt|ausgebucht|schallplatten|briefmarken|ü\s?\d\d\b/i;
+
+const plain = (s) => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&#8211;|&ndash;/g, '–').replace(/&#8222;|&#8220;|&#8221;|&quot;/g, '"').replace(/&#038;|&amp;/g, '&').replace(/&#8217;|&#039;/g, '’').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** „(5+)“, „ab 4 Jahren“, „für Kinder von 3 bis 6 Jahren“ → „ab 5 Jahren“ */
+export function ageOf(text) {
+  const m = String(text).match(/\((\d{1,2})\s*\+\)|\bab\s+(\d{1,2})\s*(?:J\.|Jahren?)|von\s+(\d{1,2})\s*(?:bis|-|–)\s*\d{1,2}\s*Jahren/i);
+  const n = m && Number(m[1] || m[2] || m[3]);
+  return n ? `ab ${n} Jahren` : '';
+}
+
+/** „Junges Theater, Hauptstr. 5, 12345 Musterstadt“ → „Junges Theater, Musterstadt“ */
+export function placeOf(location, home = '') {
+  const parts = plain(location).split(/\s*,\s*/).filter(Boolean);
+  if (!parts.length) return '';
+  const zip = parts.map((p) => p.match(/\b\d{5}\s+([^\d].*)$/)).find(Boolean);
+  const city = zip ? zip[1].trim() : '';
+  const first = parts[0].replace(/\b\d{5}\b.*$/, '').trim();
+  const street = /(str\.?|straße|allee|platz|weg|markt|gasse|ring|ufer)\s*\d+\s*[a-z]?$/i.test(first);
+  const name = first.length > 42 ? first.split(/\s+[–-]\s+/).pop() : first;
+  if (street || !name) return city || name;
+  return city && city !== home && !name.includes(city) ? `${name}, ${city}` : name;
+}
+
+/** Beschreibung aus Sammelkalendern auf den eigentlichen Text kürzen. */
+export function textOf(description) {
+  const s = String(description || '');
+  const m = s.match(/BESCHREIBUNG\s*\n([\s\S]*?)(?:\n\s*\n[A-ZÄÖÜ &]{5,}\n|$)/);
+  const t = m ? m[1] : /^TERMIN & ORT/.test(s) ? '' : s;
+  return plain(t.replace(/^\s*•\s*/gm, ' ').replace(/https?:\/\/\S+/g, ''));
+}
+const priceOf = (d) => { const m = String(d || '').match(/Eintritt:\s*([^\n]+)/); return m && !/unbekannt/i.test(m[1]) ? plain(m[1]) : ''; };
+
+/** Eintrag des Feedparser-Sensors in dieselbe Form bringen wie einen Kalendertermin. */
+export function normFeed(e, src = {}) {
+  if (!e || !e.title) return null;
+  if (src.category && !new RegExp(src.category, 'i').test(String(e.mec_category || e.category || ''))) return null;
+  let start = Date.parse(e.published);
+  let end = NaN;
+  let allDay = false;
+  if (e.mec_startdate) {
+    const t = (d, h) => { const m = String(h || '').match(/^(\d{1,2}):(\d{2})/); return m ? new Date(`${d}T${two(m[1])}:${m[2]}`).getTime() : NaN; };
+    start = t(e.mec_startdate, e.mec_starthour);
+    end = t(e.mec_enddate || e.mec_startdate, e.mec_endhour);
+    if (!Number.isFinite(start)) { start = new Date(`${e.mec_startdate}T00:00`).getTime(); allDay = true; }
+  } else if (Number.isFinite(start) && new Date(start).getHours() === 0 && new Date(start).getMinutes() === 0) allDay = true;
+  if (!Number.isFinite(start)) return null;
+  return { title: plain(e.title), start, end: end > start ? end : start, allDay, location: String(e.mec_location || ''), description: plain(e.summary) };
+}
+
+const LETTERS = (s) => plain(s).toLowerCase().replace(/\(\d{1,2}\s*\+\)/g, ' ').replace(/[^a-zäöüß0-9]+/g, ' ').trim();
+
+/** Meinen zwei Titel dieselbe Veranstaltung? */
+export function sameTitle(a, b) {
+  const x = LETTERS(a), y = LETTERS(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [s, l] = x.length < y.length ? [x, y] : [y, x];
+  if (s.length >= 8 && ` ${l} `.includes(` ${s} `)) return true;
+  const A = new Set(x.split(' ').filter((w) => w.length > 2)), B = new Set(y.split(' ').filter((w) => w.length > 2));
+  if (Math.min(A.size, B.size) < 2) return false;
+  const both = [...A].filter((w) => B.has(w)).length;
+  return both / (A.size + B.size - both) >= 0.6;
+}
+
+/**
+ * Veranstaltungen eines Tages: aussortieren, Doppelte zusammenfassen, mit den eigenen Terminen abgleichen.
+ * raw: [{ …Termin, kind: 'kinder'|'markt', source }]
+ */
+export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = '', until = 19 } = {}) {
+  const from = at(day, 0), to = at(shift(day, 1), 0);
+  const out = [];
+  for (const e of raw) {
+    if (!e || !e.title || e.start >= to || (e.end > e.start ? e.end <= from : e.start < from)) continue;
+    const market = e.kind === 'markt';
+    const long = e.end - e.start;
+    if (e.allDay && (!market || long > 4 * 24 * HOUR)) continue; // Dauerausstellungen tragen oft nur ein Datum
+    if (!e.allDay && (long > 14 * HOUR || e.start < from)) continue;
+    if (has(e.title, hide) || (NOT_FUN.test(e.title) && !has(e.title, show))) continue;
+    if (!e.allDay && e.start >= at(day, until)) continue;
+    const stop = e.allDay ? to : e.end > e.start ? e.end : e.start + 1.5 * HOUR;
+    if (stop <= now || (!market && !e.allDay && e.start < now - HOUR / 2)) continue;
+    const slot = { start: e.start, end: stop, known: e.end > e.start, allDay: e.allDay };
+    const twin = out.find((o) => sameTitle(o.title, e.title));
+    if (twin) {
+      const s = twin.slots.find((x) => x.start === slot.start);
+      if (!s) twin.slots.push(slot);
+      else if (!s.known && slot.known) Object.assign(s, slot);
+      for (const k of ['place', 'text', 'price', 'age']) if (!twin[k]) twin[k] = info(e, home)[k];
+      continue;
+    }
+    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, slots: [slot], ...info(e, home) });
+  }
+  const busy = own.filter((x) => !x.whole);
+  for (const e of out) {
+    e.slots.sort((a, b) => a.start - b.start);
+    const market = e.kind === 'markt';
+    for (const s of e.slots) {
+      const hit = busy.filter((b) => b.start < s.end && Math.max(b.end, b.start + 1) > s.start);
+      // Ein Markt geht den ganzen Tag: er passt, solange nebenbei zwei Stunden frei bleiben.
+      const left = s.end - s.start - hit.reduce((n, b) => n + Math.min(b.end, s.end) - Math.max(b.start, s.start), 0);
+      s.clash = hit.length && !((market || s.allDay) && left >= 2 * HOUR) ? hit[0].title : '';
+    }
+    e.best = e.slots.find((s) => !s.clash) || e.slots[0];
+    e.clash = e.best.clash;
+  }
+  return out.sort((a, b) => a.best.start - b.best.start);
+}
+const info = (e, home) => ({ place: placeOf(e.location, home), text: textOf(e.description), price: priceOf(e.description), age: ageOf(`${e.title} ${textOf(e.description)}`) });
+
+/** Die besten `n` je Tag, höchstens ein Markt, solange genug anderes da ist; am zweiten Tag lieber etwas Neues. */
+export function pick(list, n, before = []) {
+  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' ? 0 : 0.5);
+  const sorted = list.map((e, i) => ({ e, i, s: score(e) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.e);
+  const market = sorted.filter((e) => e.kind === 'markt');
+  const kids = sorted.filter((e) => e.kind !== 'markt');
+  const keep = market.length && n > 1 ? 1 : 0;
+  const out = kids.slice(0, n - keep);
+  out.push(...market.slice(0, n - out.length));
+  return out.sort((a, b) => a.best.start - b.best.start);
+}
+
+/** „11:00 und 15:00“ für die Einzelansicht, „bis 20:00“ für Märkte. */
+export function whenText(e) {
+  if (e.best.allDay) return 'ganztägig';
+  if (e.slots.length > 1) { const t = e.slots.map((s) => hm(s.start)); return `${t.slice(0, -1).join(', ')} und ${t[t.length - 1]} Uhr`; }
+  return e.best.known ? `${hm(e.best.start)} bis ${hm(e.best.end)} Uhr` : `${hm(e.best.start)} Uhr`;
+}
+
+/* ---------- Ausflugsideen ---------- */
+
+export function distanceKm(a, b) {
+  if (!a || !b || ![a.lat, a.lon, b.lat, b.lon].every(Number.isFinite)) return null;
+  const r = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+const WO = { drinnen: 'in', 'draußen': 'out', draussen: 'out', beides: 'both' };
+
+/** Ausflugsziele aus der Konfiguration prüfen. `at` = [Breite, Länge], `season` = "3-11" (Monate). */
+export function readPlaces(list) {
+  return (Array.isArray(list) ? list : []).map((p, i) => {
+    if (!p || !p.name) throw new Error(`ha-weekend-card: places, Eintrag ${i + 1}: "name" fehlt`);
+    const where = WO[String(p.where || 'beides').toLowerCase()];
+    if (!where) throw new Error(`ha-weekend-card: places, „${p.name}“: "where" ist drinnen, draußen oder beides`);
+    const c = Array.isArray(p.at) ? p.at.map(Number) : String(p.at || '').split(',').map(Number);
+    const s = String(p.season || '').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+    if (p.season && !s) throw new Error(`ha-weekend-card: places, „${p.name}“: "season" als Monate schreiben, z. B. "3-11"`);
+    return { name: String(p.name), town: String(p.town || ''), lat: c.length === 2 ? c[0] : NaN, lon: c.length === 2 ? c[1] : NaN, where, icon: p.icon || '', age: Number(p.age) || 0, note: String(p.note || ''), season: s ? [Number(s[1]), Number(s[2])] : null };
+  });
+}
+
+const inSeason = (p, m) => !p.season || (p.season[0] <= p.season[1] ? m >= p.season[0] && m <= p.season[1] : m >= p.season[0] || m <= p.season[1]);
+
+/** Stabile Zufallszahl 0–1 je Text: dieselbe Auswahl das ganze Wochenende, nächste Woche eine andere. */
+export function rnd(text) {
+  let h = 2166136261;
+  for (const c of text) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+  h = Math.imul(h ^ (h >>> 15), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** `n` Ideen passend zum Wetter: Nahes bevorzugt, jede Art einmal, bei wenig freier Zeit nichts Weites. */
+export function ideas(places, { day, weather, free, home, n = 3, not = [] }) {
+  const key = dayKey(day.getTime());
+  const month = day.getMonth() + 1;
+  const hours = free ? (free.end - free.start) / HOUR : 0;
+  const all = places
+    .filter((p) => !not.includes(p.name) && inSeason(p, month) && (!weather || p.where === 'both' || p.where === (weather.inside ? 'in' : 'out')))
+    .map((p) => ({ ...p, km: distanceKm(home, p) }))
+    .filter((p) => p.km === null || hours >= 4 || p.km <= 15)
+    .map((p) => ({ p, s: rnd(`${p.name}|${key}`) + (p.km === null ? 0.3 : Math.max(0, 1 - p.km / 30) * 0.7) + (weather && p.where !== 'both' ? 0.15 : 0) }))
+    .sort((a, b) => b.s - a.s)
+    .map((x) => x.p);
+  const out = [];
+  for (const once of [true, false]) for (const p of all) {
+    if (out.length >= n) break;
+    if (out.includes(p) || (once && p.icon && out.some((o) => o.icon === p.icon))) continue;
+    out.push(p);
+  }
+  return out;
+}
+
+/* ---------- Praktisches ---------- */
+
+const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+
+/** Sind die Geschäfte offen? sundays: [{ date, place, hours, tentative }] */
+export function shops(days, now, sundays = [], west = true) {
+  const [sat, sun] = days;
+  const list = sundays.map((s) => ({ ...s, date: String(s.date) }));
+  const open = list.filter((s) => s.date === dayKey(sun.getTime()));
+  const satOff = holiday(sat, west);
+  if (open.length) return { title: 'Sonntag offen', text: open.map((s) => [s.place, s.hours && `${s.hours} Uhr`].filter(Boolean).join(', ')).join(' und ') + (open.every((s) => s.tentative) ? ', unter Vorbehalt' : '') };
+  if (satOff) {
+    let d = shift(sun, 1);
+    while (d.getDay() === 0 || holiday(d, west)) d = shift(d, 1);
+    return dayKey(now) < dayKey(sat.getTime()) ? { title: 'Beide Tage zu', text: `Samstag ist ${satOff}` } : { title: `Zu bis ${WD[d.getDay()]}`, text: satOff };
+  }
+  const next = list.filter((s) => s.date > dayKey(sun.getTime())).sort((a, b) => a.date.localeCompare(b.date))[0];
+  const nd = next && new Date(`${next.date}T00:00`);
+  const soon = nd && nd - sun < 29 * 24 * HOUR ? `${next.place} öffnet So, ${nd.getDate()}.${nd.getMonth() + 1}.` : 'Sonntag ist alles zu';
+  return dayKey(now) === dayKey(sun.getTime()) ? { title: 'Heute zu', text: nd && soon !== 'Sonntag ist alles zu' ? soon : 'morgen wieder offen' } : { title: 'Nur Samstag offen', text: soon };
+}
+
+/** Nächste Müllabholung in den kommenden Tagen. */
+export function waste(events, now) {
+  const today = dayKey(now);
+  const d = new Date(now);
+  const next = events.filter((e) => dayKey(e.start) > today || (dayKey(e.start) === today && d.getHours() < 12)).sort((a, b) => a.start - b.start);
+  if (!next.length) return null;
+  const k = dayKey(next[0].start);
+  const names = [...new Set(next.filter((e) => dayKey(e.start) === k).map((e) => e.title))];
+  const day = new Date(next[0].start);
+  const eve = shift(day, -1);
+  const word = (x) => (dayKey(x.getTime()) === today ? 'Heute' : dayKey(x.getTime()) === dayKey(shift(d, 1).getTime()) ? 'Morgen' : WD[x.getDay()]);
+  return { title: names.join(' und '), text: k === today ? 'wird heute abgeholt' : `${word(day)}, ${word(eve).replace('Heute', 'heute')}${word(eve) === 'Heute' ? ' Abend' : 'abend'} rausstellen` };
+}
+
+/** Günstigste offene Tankstelle aus den Sensoren der Integration Tankerkönig (oder den genannten). */
+export function cheapest(hass, cfg = {}) {
+  const st = (hass && hass.states) || {};
+  const reg = Object.values((hass && hass.entities) || {}).filter((e) => e.platform === 'tankerkoenig');
+  const fuel = String(cfg.fuel || 'e10').toLowerCase();
+  const end = { e10: /_e10(_\d+)?$/, e5: /(_super|_e5)(_\d+)?$/, diesel: /_diesel(_\d+)?$/ }[fuel];
+  if (!end) throw new Error('ha-weekend-card: "fuel" ist e10, e5 oder diesel');
+  const ids = cfg.entities && cfg.entities.length ? cfg.entities : reg.map((e) => e.entity_id).filter((id) => id.startsWith('sensor.') && (st[id] && st[id].attributes.fuel_type ? st[id].attributes.fuel_type === fuel : end.test(id)));
+  let best = null;
+  for (const id of ids) {
+    const s = st[id];
+    const price = s && Number(s.state);
+    if (!(price > 0)) continue;
+    const dev = (reg.find((e) => e.entity_id === id) || {}).device_id;
+    const o = dev && reg.find((e) => e.device_id === dev && e.entity_id.startsWith('binary_sensor.'));
+    if (o && st[o.entity_id] && st[o.entity_id].state === 'off') continue;
+    if (best && best.price <= price) continue;
+    const a = s.attributes || {};
+    const nice = (x) => { const t = String(x || '').trim(); return t.length > 3 && t === t.toUpperCase() ? t.toLowerCase().replace(/(^|[\s\-(])([a-zäöü])/g, (m, p, c) => p + c.toUpperCase()) : t; };
+    best = { price, name: a.brand ? [nice(a.brand), nice(a.street)].filter(Boolean).join(', ') : String(a.friendly_name || id).replace(/^(benzinpreis|spritpreis)\s+/i, '').replace(/\s+(super\s*)?(e10|e5|super|diesel)$/i, '') };
+  }
+  return best && { ...best, fuel: { e10: 'E10', e5: 'Super E5', diesel: 'Diesel' }[fuel] };
+}

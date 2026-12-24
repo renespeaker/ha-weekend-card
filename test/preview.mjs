@@ -1,0 +1,55 @@
+// Vorschau-Bilder mit ausgedachten Daten: node test/preview.mjs  → docs/vorschau*.png
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { STATES, CALENDARS, TODO, CONFIG, NOW, weather } from './fixture.mjs';
+const { chromium } = createRequire(import.meta.url)('playwright');
+
+const card = readFileSync('dist/ha-weekend-card.js', 'utf8');
+const { CASE, OUT } = process.env; // eigene Daten: CASE=datei.json (states, calendars, todo, config, now, hourly) OUT=ordner
+const data = CASE ? JSON.parse(readFileSync(CASE, 'utf8')) : { states: STATES, calendars: CALENDARS, todo: TODO, config: CONFIG, now: NOW.getTime(), hourly: weather() };
+const dir = OUT || 'docs';
+const shots = [[`${dir}/vorschau.png`, false, null], [`${dir}/vorschau-dunkel.png`, true, null], [`${dir}/vorschau-termin.png`, false, '.e'], ...(CASE ? [[`${dir}/vorschau-liste.png`, false, '.more']] : [])];
+const browser = await chromium.launch();
+await Promise.all(shots.map(async ([file, dark, click]) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 1024 }, deviceScaleFactor: Number(process.env.DSF || 1), timezoneId: 'Europe/Berlin', locale: 'de-DE' });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => console.log('Fehler:', e.message));
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log('Browser:', m.text()));
+  await page.route('https://api.open-meteo.com/**', (r) => (data.hourly ? r.fulfill({ json: { hourly: data.hourly }, headers: { 'access-control-allow-origin': '*' } }) : r.abort()));
+  await page.route('https://karte.test/', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="margin:0"><div style="width:1280px;height:1024px" id="w"></div>' }));
+  await page.goto('https://karte.test/');
+  await page.addScriptTag({ content: card });
+  await page.evaluate(({ states, calendars, todo, config, now, dark }) => {
+    // Waze ohne Wartezeit zwischen den Abfragen
+    const slow = window.setTimeout;
+    window.setTimeout = (f, ms, ...a) => slow(f, Math.min(ms, 30), ...a);
+    const el = document.createElement('ha-weekend-card');
+    el.setConfig({ ...config, height: '1024px' });
+    el._now = () => new Date(now);
+    document.getElementById('w').appendChild(el);
+    window.calls = [];
+    el.hass = {
+      states, themes: { darkMode: dark }, services: { waze_travel_time: { get_travel_times: {} } },
+      callService: async (...a) => { window.calls.push(a); },
+      callApi: async (m, url) => { const id = url.slice(10).split('?')[0]; if (!calendars[id]) throw new Error('fehlt'); return calendars[id]; },
+      callWS: async (q) => {
+        if (q.type === 'todo/item/list') return { items: todo };
+        window.calls.push(q);
+        const [a, b] = [q.service_data.origin, q.service_data.destination].map((x) => x.split(',').map(Number));
+        return { response: { routes: [{ duration: 4 + Math.hypot((a[0] - b[0]) * 111, (a[1] - b[1]) * 70) * 1.3 }] } };
+      },
+    };
+  }, { ...data, dark });
+  await page.waitForTimeout(1500);
+  if (click) {
+    await page.locator(click).first().click();
+    await page.waitForTimeout(200);
+  }
+  const over = await page.evaluate(() => [...document.querySelector('ha-weekend-card').shadowRoot.querySelectorAll('.c,.e,.d,.grp,.free,.ev,.dh,.sheet')].filter((e) => e.scrollHeight > e.clientHeight + 2 || e.scrollWidth > e.clientWidth + 2).map((e) => `${e.className} ${e.scrollWidth}/${e.clientWidth} ${e.scrollHeight}/${e.clientHeight}: ${e.textContent.slice(0, 60)}`));
+  if (over.length) console.log(`${file}: abgeschnitten`, over);
+  if (process.env.CHECK && !dark && !click) console.log(JSON.stringify(await page.evaluate(() => window.calls)));
+  await page.screenshot({ path: file });
+  await ctx.close();
+  console.log(file);
+}));
+await browser.close();

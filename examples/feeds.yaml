@@ -1,0 +1,22 @@
+# Veranstaltungen aus RSS-Feeds über die Integration „Feedparser“, gehört in configuration.yaml.
+# date_format genau so lassen. Erwartet wird, dass „published“ der Beginn der Veranstaltung ist.
+sensor termine:
+  - platform: feedparser
+    name: Termine Stadt
+    feed_url: https://example.com/veranstaltungen.rss
+    date_format: '%Y-%m-%dT%H:%M:%S%z'
+    local_time: true
+    show_topn: 40
+    scan_interval: { hours: 4 }
+    inclusions: [title, link, summary, published]
+
+  # Seiten mit WordPress und „Modern Events Calendar“ liefern Datum, Uhrzeit, Ort und Kategorie als eigene Felder.
+  - platform: feedparser
+    name: Termine Nachbarstadt
+    feed_url: https://example.org/veranstaltungen/feed/
+    date_format: '%Y-%m-%dT%H:%M:%S%z'
+    local_time: true
+    show_topn: 100
+    scan_interval: { hours: 4 }
+    inclusions: [title, link, summary, published, mec_startdate, mec_starthour, mec_enddate, mec_endhour, mec_location, mec_category]
+    exclude_match: 'Sprechtag|Beratung'
