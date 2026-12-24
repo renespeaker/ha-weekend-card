@@ -438,13 +438,14 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
 const TURN_BACK = 5 * 60000;
 const PER_PAGE = 3;
 const STORE = 'ha-weekend-card';
+const CALENDAR_WAIT = 20000; // ein hängender Kalender hält die anderen nicht auf
 const RELOAD = 15 * 60000; // Kalender aus Home Assistant neu lesen
 const WEATHER_EVERY = HOUR;
 const DRIVE_FOR = 3 * HOUR; // so lange gilt eine Fahrzeit
@@ -747,16 +748,29 @@ class HaWeekendCard extends HTMLElement {
     const to = at(sun, 0) + 6 * 24 * HOUR;
     const q = `start=${encodeURIComponent(new Date(from).toISOString())}&end=${encodeURIComponent(new Date(to).toISOString())}`;
     const ids = [...new Set([...this._family, ...this._sources].map((x) => x.entity).concat(this._wasteCals))].filter((id) => id.startsWith('calendar.'));
+    const run = (this._run = (this._run || 0) + 1);
+    const week = this._for;
     const down = new Set();
-    await Promise.all(ids.map(async (id) => {
-      try {
-        this._byCal[id] = ((await h.callApi('GET', `calendars/${id}?${q}`)) || []).map(normEvent).filter(Boolean);
-      } catch (e) {
+    // Jeder Kalender erscheint, sobald er da ist. Wer zu lange braucht, gilt vorerst als nicht erreichbar.
+    await Promise.all(ids.map((id) => {
+      const got = h.callApi('GET', `calendars/${id}?${q}`).then((list) => {
+        if (week !== this._for) return;
+        this._byCal[id] = (list || []).map(normEvent).filter(Boolean);
+        down.delete(id);
+        this._down.delete(id);
+        this._queue();
+      }, (e) => {
         down.add(id);
         console.warn('ha-weekend-card: Kalender nicht lesbar', id, e);
-      }
+      });
+      return Promise.race([got.then(() => true), sleep(CALENDAR_WAIT).then(() => false)]).then((done) => {
+        if (done) return;
+        down.add(id);
+        console.warn('ha-weekend-card: Kalender antwortet nicht', id);
+      });
     }));
-    this._down = down;
+    // Läuft schon ein neuerer Abruf, meldet der die Ausfälle.
+    if (run === this._run || !this._ready) this._down = down;
     this._ready = true;
     this._queue();
   }
@@ -998,7 +1012,7 @@ class HaWeekendCard extends HTMLElement {
     if (this._wasteCals.length) {
       const w = waste(this._wasteCals.flatMap((id) => this._byCal[id] || []), now);
       const lost = this._wasteCals.every((id) => this._down.has(id));
-      out.push(['bin', 'Müll', w ? w.title : lost ? 'Kein Empfang' : 'Keine Abholung', w ? w.text : lost ? 'Kalender nicht lesbar' : 'in den nächsten Tagen']);
+      out.push(['bin', 'Müll', w ? w.title : !this._ready ? 'Lädt …' : lost ? 'Kein Empfang' : 'Keine Abholung', w ? w.text : !this._ready ? '' : lost ? 'Kalender nicht lesbar' : 'in den nächsten Tagen']);
     }
     return `<section class="foot" style="grid-template-columns:repeat(${out.length},minmax(0,1fr))">${out.map((f) => `<div class="c">${ic(f[0])}<div><h3>${f[1]}</h3><b class="cut">${esc(f[2])}</b><span>${esc(f[3])}</span></div></div>`).join('')}</section>`;
   }
@@ -1036,7 +1050,9 @@ class HaWeekendCard extends HTMLElement {
     const picked = days.flatMap((x) => x.ideas);
 
     const says = advice(days[0].past ? null : days[0].weather, days[1].weather);
-    const line = down.length ? `Kein Empfang: ${[...new Set(down)].join(', ')}` : says || 'Zwei Tage für euch';
+    // Ohne die eigenen Kalender stimmt auch „freie Zeit“ nicht, deshalb zählen sie hier mit.
+    down.push(...this._family.filter((f) => this._down.has(f.entity)).map((f) => f.name || f.entity));
+    const line = !this._ready ? 'Kalender werden geladen …' : down.length ? `Kein Empfang: ${[...new Set(down)].join(', ')}` : says || 'Zwei Tage für euch';
     const t = new Date(this._checked || 0);
     const stand = this._busy ? 'Suche Neues …' : this._failed ? 'Abruf fehlgeschlagen' : this._checked ? `Stand ${dayKey(this._checked) === dayKey(now) ? '' : `${t.getDate()}.${t.getMonth() + 1}., `}${two(t.getHours())}:${two(t.getMinutes())}` : 'Aktualisieren';
 
