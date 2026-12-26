@@ -27,5 +27,6 @@ Knöpfe: 44–46 px hoch, Rand `--border`, Ecken 10 px. Ein Blau steht nur für 
 
 - **Kalenderfarben:** gedämpft wie in `ha-cal-card`, als linker Rand und 22 % Füllung des Termins.
 - **Wetterstreifen:** `--accent` = Sonne, `--rain` = Regen, sonst neutral.
-- **Freie Zeit:** gestrichelter Rahmen ohne Farbe.
+- **Freie Zeit:** gestrichelter Rahmen ohne Farbe, darin der Vorschlag. Hauptknopf gefüllt in `--text`.
+- **Kleine Karte:** OpenStreetMap, dunkel per Filter; Nummern neutral, gefüllt = Teil des Vorschlags.
 - **`--good`:** nur „passt in eure freie Zeit“. Eine Überschneidung steht neutral da, sie ist keine Warnung.
