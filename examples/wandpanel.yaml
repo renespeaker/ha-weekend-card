@@ -13,6 +13,7 @@ cards:
       - { entity: calendar.mia, name: Mia, color: "#6FA38C", hide: [Mittagessen] }
       - { entity: calendar.leo, name: Leo, color: "#C98572" }
     codes: { M: Mia, L: Leo }
+    plan_calendar: calendar.familie   # hierhin schreibt „Einplanen“, false schaltet es ab
     events:
       - { entity: calendar.kinder, name: Familienkalender }
       - { entity: sensor.termine_stadt, name: Stadt Musterstadt }

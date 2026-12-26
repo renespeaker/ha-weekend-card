@@ -375,6 +375,119 @@ export function ideas(places, { day, weather, free, home, n = 3, not = [] }) {
   return out;
 }
 
+/* ---------- Tagesvorschlag ---------- */
+
+/** Fahrzeit in Minuten: gemessen, sonst aus der Luftlinie geschätzt; null, wenn beides fehlt. */
+export function driveOf(p, drive = {}) {
+  const d = p && drive[p.name];
+  if (d) return { min: d.min, about: false };
+  return p && Number.isFinite(p.km) ? { min: Math.round(4 + p.km * 1.7), about: true } : null;
+}
+
+/** Das Ausflugsziel, an dem eine Veranstaltung stattfindet, falls es in der eigenen Liste steht. */
+export const venue = (e, places) => (e.place && places.find((p) => sameTitle(p.name, e.place))) || null;
+
+/** Minuten Fahrt, wenn es zwischen den eigenen Terminen und der Veranstaltung zu knapp wird, sonst 0. */
+export function tight(e, own, min, now = 0) {
+  const s = e.best;
+  if (!min || s.clash || s.allDay || e.kind === 'markt') return 0;
+  const way = min * 60000;
+  if (s.start > now && s.start - now < way) return min;
+  return own.some((x) => !x.whole && ((x.end <= s.start && s.start - x.end < way) || (s.known && x.start >= s.end && x.start - s.end < way))) ? min : 0;
+}
+
+const HALF = HOUR / 2;
+const FIVE = 300000;
+const LUNCH = 1.25 * HOUR; // Essen und Weg zwischen zwei Zielen
+const GUESS = 20; // Minuten Fahrt, wenn der Ort einer Veranstaltung nicht bekannt ist
+
+/**
+ * Vorschläge für die freie Zeit eines Tages, der beste zuerst. Ein Vorschlag hat ein oder (am ganzen freien Tag)
+ * zwei Ziele: { kind, name, sub, start, end, known, leave, min, about, item }.
+ */
+export function plans({ day, free, weather, events = [], places = [], venues = places, drive = {}, not = [], max = 12 }) {
+  if (!free) return [];
+  const long = free.end - free.start >= 8.5 * HOUR;
+  const open = Math.max(free.start, at(day, 9));
+  const shut = Math.min(free.end, at(day, 18.5));
+  const wet = (a, b) => ((weather && weather.hours) || []).filter((h) => h.wet && at(day, h.hour) < b && at(day, h.hour + 1) > a).length;
+
+  const event = (e) => {
+    const d = driveOf(venue(e, venues), drive);
+    const way = (d ? d.min : GUESS) * 60000;
+    const s = e.best;
+    if (s.clash || s.allDay || e.kind === 'markt' || s.start - way < free.start || s.end + way > free.end + HALF || s.end - s.start > 5 * HOUR) return null;
+    return { kind: 'event', name: e.title, sub: e.place, start: s.start, end: s.end, known: s.known, way, item: e, ...(d ? { ...d, leave: Math.floor((s.start - way) / FIVE) * FIVE } : { leave: null, min: 0, about: true }) };
+  };
+  // Ein Ziel zwischen a und b unterbringen; draußen möglichst in den trockenen Stunden.
+  const place = (p, a, b, want) => {
+    const d = driveOf(p, drive);
+    const way = (d ? d.min : GUESS) * 60000;
+    const first = Math.ceil(Math.max(a + way, at(day, 10)) / HALF) * HALF;
+    const last = Math.min(b, shut - way, at(day, 18));
+    const size = Math.min(want, last - first);
+    if (size < 1.25 * HOUR) return null;
+    let best = first;
+    if (p.where !== 'in') for (let t = first; t + size <= last; t += HALF) if (wet(t, t + size) < wet(best, best + size)) best = t;
+    return { kind: 'place', name: p.name, sub: [p.town, { in: 'drinnen', out: 'draußen' }[p.where]].filter(Boolean).join(', '), start: best, end: Math.floor((best + size) / (HALF / 2)) * (HALF / 2), known: true, way, item: p, ...(d ? { ...d, leave: Math.floor((best - way) / FIVE) * FIVE } : { leave: null, min: 0, about: true }) };
+  };
+
+  const ev = events.filter((e) => !not.some((n) => sameTitle(n, e.title))).map(event).filter(Boolean);
+  const pl = places.filter((p) => !not.includes(p.name));
+  const out = [];
+  const add = (list) => { const l = list.filter(Boolean); if (l.length && !out.some((o) => o.map((x) => x.name).join() === l.map((x) => x.name).join())) out.push(l); };
+  for (let i = 0; i < Math.max(ev.length, pl.length) && out.length < max; i += 1) {
+    if (!long) {
+      if (ev[i]) add([ev[i]]);
+      if (pl[i]) add([place(pl[i], open, shut, 2 * HOUR)]);
+      continue;
+    }
+    const e = ev.length ? ev[i % ev.length] : null;
+    const p = pl.length ? pl[i % pl.length] : null;
+    if (!e) { add([p && place(p, open, shut, 3 * HOUR)]); continue; }
+    if (!p || venue(e.item, [p])) { add([e]); continue; }
+    const before = place(p, open, e.start - LUNCH, 2.5 * HOUR);
+    const after = before ? null : place(p, e.end + LUNCH - (driveOf(p, drive) || { min: GUESS }).min * 60000, shut, 2 * HOUR);
+    add(before ? [before, e] : [e, after]);
+  }
+  return out;
+}
+
+/* ---------- Kleine Karte ---------- */
+
+const mercator = (lat, lon) => { const r = (lat * Math.PI) / 180; return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2]; };
+
+/** Ausschnitt um alle Punkte: Kacheln und Pins in Pixeln, Pins liegen mindestens `gap` auseinander. */
+export function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {}) {
+  const m = points.map((p) => mercator(p.lat, p.lon));
+  const [x0, x1] = [Math.min(...m.map((p) => p[0])), Math.max(...m.map((p) => p[0]))];
+  const [y0, y1] = [Math.min(...m.map((p) => p[1])), Math.max(...m.map((p) => p[1]))];
+  const size = Math.min((w - 2 * pad) / Math.max(x1 - x0, 1e-9), (h - 2 * pad) / Math.max(y1 - y0, 1e-9), 256 * 2 ** zoomMax);
+  const z = Math.min(18, Math.max(0, Math.round(Math.log2(size / 256) + 0.2)));
+  const t = size / 2 ** z;
+  const left = ((x0 + x1) / 2) * size - w / 2;
+  const top = ((y0 + y1) / 2) * size - h / 2;
+  const tiles = [];
+  const n = 2 ** z;
+  for (let x = Math.floor(left / t); x * t < left + w; x += 1) for (let y = Math.floor(top / t); y * t < top + h; y += 1) if (y >= 0 && y < n) tiles.push({ z, x: ((x % n) + n) % n, y, left: x * t - left, top: y * t - top, size: t });
+  const pins = m.map((p) => ({ x: p[0] * size - left, y: p[1] * size - top }));
+  for (let round = 0; round < 40; round += 1) {
+    let moved = false;
+    for (let i = 0; i < pins.length; i += 1) for (let j = i + 1; j < pins.length; j += 1) {
+      const a = pins[i], b = pins[j];
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      if (d >= gap - 0.5) continue;
+      const [ux, uy] = d > 0.01 ? [(b.x - a.x) / d, (b.y - a.y) / d] : [1, 0];
+      const by = (gap - d) / 2;
+      a.x -= ux * by; a.y -= uy * by; b.x += ux * by; b.y += uy * by;
+      moved = true;
+    }
+    for (const q of pins) { q.x = Math.min(w - 15, Math.max(15, q.x)); q.y = Math.min(h - 15, Math.max(15, q.y)); }
+    if (!moved) break;
+  }
+  return { tiles, pins };
+}
+
 /* ---------- Praktisches ---------- */
 
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];

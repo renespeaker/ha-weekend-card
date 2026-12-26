@@ -19,12 +19,18 @@ import {
   whenText,
   readPlaces,
   ideas,
+  driveOf,
+  venue,
+  distanceKm,
+  tight,
+  plans,
+  mapView,
   shops,
   waste,
   cheapest,
 } from './logic.js';
 
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -38,6 +44,11 @@ const DRIVE_FOR = 3 * HOUR; // so lange gilt eine Fahrzeit
 const COLORS = ['#8C939C', '#5E9FA6', '#C2789A', '#8A8FD6', '#B5915E', '#6FA38C', '#C98572', '#7E97B8', '#A58CC0'];
 const H0 = 8;
 const H1 = 20;
+const MAP_W = 260;
+const MAP_H = 296;
+const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const CREATE_EVENT = 1; // CalendarEntityFeature in Home Assistant
+const KEEP = 15 * 60000; // so lange zeigt die Karte Eingeplantes selbst, falls der Kalender nachhängt
 
 const P = {
   cal: '<rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15.500l2 2 4-4"/>',
@@ -118,6 +129,15 @@ h3 em{float:right;font-style:normal;font-weight:600;font-size:13px;letter-spacin
 .ev span{font-size:13px;color:var(--soft);display:block}
 .free{position:absolute;left:0;right:0;border:2px dashed color-mix(in srgb,var(--muted) 55%,transparent);border-radius:10px;background:var(--card);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:2px;overflow:hidden}
 .free b{font-size:22px;line-height:1.2}.free span{font-size:14px;color:var(--muted);max-width:180px}
+.plan{align-items:stretch;justify-content:flex-start;text-align:left;padding:8px 12px 10px;gap:0;cursor:pointer}
+.plan>small{font-size:13px;font-weight:600;color:var(--muted);flex:none}
+.plan .st{margin-top:10px}.plan .st+.st{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.plan b{font-size:16px;line-height:1.25;font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:break-word;hyphens:auto}
+.plan span{font-size:13px;max-width:none;display:block}.plan .go{font-size:13px;font-weight:600;margin-top:3px}
+.plan .bt{margin-top:auto;display:grid;gap:8px;flex:none}
+.plan.s{padding:5px 12px;justify-content:center}.plan.s .st{margin-top:0}.plan.s b{-webkit-line-clamp:1}.plan.m .st{margin-top:4px}
+.btn{height:44px;border:1px solid var(--border);border-radius:10px;font-size:15px;font-weight:600;text-align:center;padding:0 8px}
+.btn.on{background:var(--text);border-color:var(--text);color:var(--card);font-weight:700}
 .now{position:absolute;left:46px;right:0;border-top:2px solid var(--text)}
 
 .grp{flex:1;display:flex;flex-direction:column;min-height:0}
@@ -139,6 +159,17 @@ h3 em{float:right;font-style:normal;font-weight:600;font-size:13px;letter-spacin
 .d .p{font-size:13px;color:var(--muted);margin-top:2px}
 .d .m{text-align:right;font-weight:700;font-size:22px;line-height:1}
 .d .m small{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-top:2px}
+.map{position:relative;height:${MAP_H}px;border-radius:10px;overflow:hidden;flex:none;background:var(--inner)}
+.map img{position:absolute;max-width:none;filter:grayscale(.45)}
+:host([data-theme="dark"]) .map img{filter:invert(1) hue-rotate(180deg) grayscale(.75) brightness(.95) contrast(.8)}
+.map i{position:absolute;left:5px;bottom:5px;font:11px Inter,Roboto,sans-serif;color:var(--text);background:color-mix(in srgb,var(--card) 82%,transparent);padding:1px 5px;border-radius:4px}
+.pin{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;line-height:1;background:var(--card);border:2px solid var(--text);color:var(--text)}
+.pin.on{background:var(--text);color:var(--card)}
+.map .pin{position:absolute;margin:-13px}
+.mapped .grp{border:0;padding:0;margin-top:12px}.mapped .gh{height:38px;margin:0}
+.row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;height:48px;width:100%;flex:none}
+.row .n{font-weight:600;font-size:15px;line-height:1.25;display:block}.row .p{font-size:13px;color:var(--muted);line-height:1.25}
+.row .m{font-weight:700;font-size:18px}.row .m small{font-size:12px;font-weight:600;color:var(--muted);margin-left:3px}
 .empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--muted);padding:8px}
 
 .foot{grid-column:1/4;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -159,6 +190,9 @@ h3 em{float:right;font-style:normal;font-weight:600;font-size:13px;letter-spacin
 .sheet .l .h,.sheet .l .n{font-size:18px}.sheet .l .p{font-size:15px}
 .sheet .f{display:flex;align-items:center;gap:16px;margin-top:22px;flex:none}
 .sheet .f span{flex:1;font-size:15px;color:var(--muted)}
+.sheet .st{margin-top:18px}.sheet .st b{font-size:22px;display:block;margin-top:2px}.sheet .st span{font-size:18px;color:var(--muted);display:block}
+.sheet .err{font-weight:600}
+.x.on{background:var(--text);border-color:var(--text);color:var(--card);padding:0 20px}.x:disabled{opacity:.6}
 .x{height:52px;padding:0 20px 0 14px;border:1px solid var(--border);border-radius:10px;font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px}
 `;
 
@@ -167,7 +201,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 class HaWeekendCard extends HTMLElement {
   setConfig(config) {
-    const c = { theme: 'auto', title: 'Wochenende', refresh: 4, travel: 'waze', region: 'eu', holidays_west: true, hide: [], show: [], ...(config || {}) };
+    const c = { theme: 'auto', title: 'Wochenende', refresh: 4, travel: 'waze', region: 'eu', holidays_west: true, map: true, tiles: TILES, hide: [], show: [], ...(config || {}) };
     this._family = [].concat(c.family || []).map((x, i) => {
       const o = typeof x === 'string' ? { entity: x } : { ...x };
       if (!/^calendar\./.test(o.entity || '')) throw new Error('ha-weekend-card: Unter "family" stehen Kalender (entity: calendar.…)');
@@ -181,6 +215,7 @@ class HaWeekendCard extends HTMLElement {
       return o;
     });
     this._places = readPlaces(c.places);
+    if (c.plan_calendar && !/^calendar\./.test(c.plan_calendar)) throw new Error('ha-weekend-card: "plan_calendar" ist ein Kalender (calendar.…) oder false');
     this._wasteCals = [].concat(c.waste || []);
     this._sundays = [].concat(c.open_sundays || []);
     const every = Number(c.refresh);
@@ -191,6 +226,7 @@ class HaWeekendCard extends HTMLElement {
     this._byCal = this._byCal || {};
     this._down = this._down || new Set();
     this._drive = this._drive || {};
+    this._added = this._added || [];
     this._open = null;
     this._loaded = 0;
     this._queue();
@@ -249,7 +285,10 @@ class HaWeekendCard extends HTMLElement {
     this._root = this.shadowRoot;
     this._stage = this._root.getElementById('stage');
     this._root.addEventListener('click', (ev) => this._onClick(ev));
-    this._root.addEventListener('keydown', (ev) => ev.key === 'Escape' && this._show(null));
+    this._root.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') this._show(null);
+      if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.getAttribute('role') === 'button') { ev.preventDefault(); ev.target.click(); }
+    });
     try {
       this._mem = JSON.parse(localStorage.getItem(STORE)) || {};
     } catch (e) {
@@ -294,7 +333,8 @@ class HaWeekendCard extends HTMLElement {
     if (!this._root) return;
     const now = this._now().getTime();
     if (this._open && now > this._until) this._show(null);
-    if (this._page && !this._open && now > this._turned + TURN_BACK) {
+    if ((this._page || this._alt) && !this._open && now > this._turned + TURN_BACK) {
+      this._alt = null;
       this._page = null; // nach einer Pause wieder die ersten Vorschläge
       this._queue();
     }
@@ -479,9 +519,77 @@ class HaWeekendCard extends HTMLElement {
       this._queue();
       return;
     }
+    const alt = path.find((n) => n.dataset && n.dataset.alt !== undefined);
+    if (alt) {
+      const key = alt.dataset.alt;
+      const n = ((this._alt && this._alt[key]) || 0) + 1;
+      this._alt = { ...this._alt, [key]: n };
+      this._follow = key; // rechts die Seite zeigen, auf der das Ziel steht
+      this._turned = this._now().getTime();
+      if (this._open) this._show({ type: 'plan', key });
+      this._queue();
+      return;
+    }
+    if (path.some((n) => n.id === 'enter')) {
+      this._enter();
+      return;
+    }
     const b = path.find((n) => n.dataset && n.dataset.i !== undefined);
     if (b) this._show(this._items[Number(b.dataset.i)] || null);
     else if (this._open && (path.some((n) => n.id === 'close') || !path.some((n) => n.id === 'sheet'))) this._show(null);
+  }
+
+  /** Kalender für „Einplanen“: der genannte, sonst der erste eigene, in den Home Assistant schreiben darf. */
+  _target() {
+    const c = this._config.plan_calendar;
+    if (c === false) return null;
+    const st = (this._hass && this._hass.states) || {};
+    const can = (id) => st[id] && Number(st[id].attributes.supported_features || 0) & CREATE_EVENT;
+    const id = c ? (can(c) ? c : null) : (this._family.find((f) => can(f.entity)) || {}).entity;
+    return id ? { id, name: (this._family.find((f) => f.entity === id) || {}).name || st[id].attributes.friendly_name || id } : null;
+  }
+
+  /** Den geöffneten Vorschlag in den Kalender eintragen. */
+  async _enter() {
+    const o = this._open;
+    const to = this._target();
+    const plan = o && o.type === 'plan' && o.plan;
+    if (!plan || !to || this._entering) return;
+    this._entering = true;
+    this._until = this._now().getTime() + CLOSE_AFTER;
+    o.error = '';
+    this._queue();
+    const time = (t) => `${dayKey(t)} ${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}:00`;
+    try {
+      for (const s of plan) {
+        // Nach einem Fehler beim zweiten Ziel das erste nicht doppelt eintragen.
+        if (this._added.some((a) => a.id === to.id && a.e.title === s.name && a.e.start === s.start)) continue;
+        const location = s.kind === 'event' ? s.sub : [s.name, s.item.town].filter(Boolean).join(', ');
+        await this._hass.callService('calendar', 'create_event', {
+          summary: s.name, start_date_time: time(s.start), end_date_time: time(s.end),
+          ...(location ? { location } : {}), ...(s.leave ? { description: `Losfahren um ${hm(s.leave)}, etwa ${s.min} Minuten Fahrt` } : {}),
+        }, { entity_id: to.id });
+        this._added.push({ id: to.id, t: this._now().getTime(), e: { title: s.name, start: s.start, end: s.end, allDay: false, location, description: '' } });
+      }
+      this._entering = false;
+      if (this._open === o) this._show(null);
+      this._queue();
+      await this._load();
+    } catch (e) {
+      this._entering = false;
+      o.error = 'Eintragen hat nicht geklappt. Bitte noch einmal versuchen.';
+      console.warn('ha-weekend-card: Termin nicht eingetragen', to.id, e);
+      this._queue();
+    }
+  }
+
+  /** Eigene Kalender samt eben Eingeplantem, solange der Kalender es noch nicht selbst meldet. */
+  _own() {
+    const now = this._now().getTime();
+    this._added = this._added.filter((a) => now - a.t < KEEP);
+    const out = { ...this._byCal };
+    for (const { id, e } of this._added) if (!(out[id] || []).some((x) => x.title === e.title && x.start === e.start)) out[id] = [...(out[id] || []), e];
+    return out;
   }
 
   _show(item) {
@@ -525,11 +633,16 @@ class HaWeekendCard extends HTMLElement {
     s += wx.filter((x) => [9, 12, 15, 18].includes(x.hour)).map((x) => `<div class="tp" style="top:${(x.hour - H0) * PH + 8}px">${Math.round(x.temp)}°</div>`).join('');
     let box = '';
     if (d.free) {
+      const top = y(d.free.start) + 3;
+      const height = y(d.free.end) - y(d.free.start) - 6;
       const h = Math.floor((d.free.end - d.free.start) / HOUR);
       const name = d.free.whole ? 'Ganzer Tag frei' : `${h} ${h === 1 ? 'Stunde' : 'Stunden'} frei`;
-      const inside = d.weather && d.weather.inside;
-      const text = d.weather ? `${{ sun: 'sonnig', cloud: 'trocken', rain: 'Regen', snow: 'Schnee' }[d.weather.icon]}, ${inside ? 'besser drinnen' : `bis ${d.weather.max} Grad`}` : `${hm(d.free.start)} bis ${hm(d.free.end)}`;
-      box += `<div class="free" style="top:${y(d.free.start) + 3}px;height:${y(d.free.end) - y(d.free.start) - 6}px"><b>${name}</b><span>${text}</span></div>`;
+      if (d.plan) box += this._plan(d, name, top, height);
+      else {
+        const inside = d.weather && d.weather.inside;
+        const text = d.weather ? `${{ sun: 'sonnig', cloud: 'trocken', rain: 'Regen', snow: 'Schnee' }[d.weather.icon]}, ${inside ? 'besser drinnen' : `bis ${d.weather.max} Grad`}` : `${hm(d.free.start)} bis ${hm(d.free.end)}`;
+        box += `<div class="free" style="top:${top}px;height:${height}px"><b>${name}</b><span>${text}</span></div>`;
+      }
     }
     const min = 26;
     for (const e of lanes(d.own.filter((x) => !x.whole && x.end >= at(d.day, H0) && x.start < at(d.day, H1)))) {
@@ -547,8 +660,21 @@ class HaWeekendCard extends HTMLElement {
     return `<div class="col">${s}</div>`;
   }
 
+  /** Vorschlag für die freie Zeit; je weniger Platz, desto knapper. Antippen öffnet ihn groß. */
+  _plan(d, free, top, height) {
+    const both = d.plan.length > 1;
+    const size = height < 158 ? 's' : height < 230 && !both ? 'm' : '';
+    const stops = d.plan.map((s) => `<div class="st">${size ? '' : `<span>${esc(this._span(s))}</span>`}<b>${esc(s.name)}</b>${size === 's' ? (height > 90 ? `<span class="cut">${esc(this._span(s))}</span>` : '') : `<span class="cut">${esc(size ? this._span(s) : s.sub)}</span>`}${s.leave ? `<div class="go">${this._leave(s)}</div>` : ''}</div>`).join('');
+    const bt = [!size && d.plans > 1 ? `<button class="btn" data-alt="${d.key}">Anderer Vorschlag</button>` : '', size !== 's' ? `<button class="btn${this._target() ? ' on' : ''}" ${this._tap({ type: 'plan', key: d.key })}>${this._target() ? 'Einplanen' : 'Ansehen'}</button>` : ''].join('');
+    return `<div class="free plan ${size}" style="top:${top}px;height:${height}px" ${size === 's' ? 'role="button" tabindex="0" ' : ''}${this._tap({ type: 'plan', key: d.key })}>${size === 's' && height < 120 ? '' : `<small>${free}</small>`}${stops}${bt ? `<div class="bt">${bt}</div>` : ''}</div>`;
+  }
+
+  _span(s) { return s.known ? `${hm(s.start)} bis ${hm(s.end)}` : `${hm(s.start)} Uhr`; }
+
+  _leave(s) { return `Losfahren ${s.about ? 'etwa' : 'um'} ${hm(s.leave)}`; }
+
   _event(e, long) {
-    const fit = this._family.length && this._ready ? (e.clash ? `<div class="fit no"><span class="cut">überschneidet: ${esc(e.clash)}</span></div>` : `<div class="fit">${ic('check')}passt in eure freie Zeit</div>`) : '';
+    const fit = this._family.length && this._ready ? (!e.clash && e.tight ? `<div class="fit no"><span class="cut">wird knapp, ${e.tight} Min. Fahrt</span></div>` : e.clash ? `<div class="fit no"><span class="cut">überschneidet: ${esc(e.clash)}</span></div>` : `<div class="fit">${ic('check')}passt in eure freie Zeit</div>`) : '';
     const sub = [e.place, e.age].filter(Boolean).join(', ');
     return `<button class="e" ${this._tap({ type: 'event', e })}><span class="h">${e.best.allDay ? 'Tag' : hm(e.best.start)}</span><span><span class="n">${esc(e.title)}</span>${sub ? `<div class="p cut">${esc(sub)}</div>` : ''}${long && e.slots.length > 1 ? `<div class="p cut">${esc(whenText(e))}</div>` : ''}${fit}</span></button>`;
   }
@@ -560,9 +686,36 @@ class HaWeekendCard extends HTMLElement {
     return `<button class="d" ${this._tap({ type: 'place', p })}>${ic(PLACE_ICONS.includes(p.icon) ? p.icon : 'ziel')}<span><span class="n">${esc(p.name)}</span>${sub ? `<div class="p cut">${esc(sub)}</div>` : ''}</span><span class="m">${m}</span></button>`;
   }
 
+  /** Dasselbe als Zeile unter der kleinen Karte, mit der Nummer des Pins. */
+  _row(p) {
+    const d = driveOf(p, this._drive);
+    const sub = [p.town, p.age ? `ab ${p.age}` : ''].filter(Boolean).join(', ');
+    const m = d && !d.about ? `${d.min}<small>Min.</small>` : p.km !== null ? `${p.km < 10 ? p.km.toFixed(1).replace('.', ',') : Math.round(p.km)}<small>km</small>` : '';
+    return `<button class="row" ${this._tap({ type: 'place', p })}><span class="pin${p.on ? ' on' : ''}">${p.no}</span><span style="min-width:0"><span class="n cut">${esc(p.name)}</span><span class="p cut" style="display:block">${esc(sub)}</span></span><span class="m">${m}</span></button>`;
+  }
+
+  /** Die Karte bleibt beim Neuzeichnen als Element erhalten, damit sie nicht jede Minute flackert. */
+  _map(list) {
+    const key = JSON.stringify([this._config.tiles, list.map((p) => [p.no, p.on, p.lat, p.lon])]);
+    if (key !== this._mapKey) {
+      this._mapKey = key;
+      const v = mapView(list, MAP_W, MAP_H);
+      const el = document.createElement('div');
+      el.className = 'map';
+      // Home Assistant unterdrückt den Referer, die Kachel-Server von OpenStreetMap verlangen ihn.
+      el.innerHTML = `${v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('')}${v.pins.map((q, i) => `<span class="pin${list[i].on ? ' on' : ''}" style="left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px">${list[i].no}</span>`).join('')}<i>© OpenStreetMap</i>`;
+      el.querySelectorAll('img').forEach((x) => { x.onerror = () => { x.style.visibility = 'hidden'; }; });
+      this._mapEl = el;
+    }
+    return this._mapEl;
+  }
+
   _sheet() {
     const o = this._open;
-    if (!o) return '';
+    // Eingetragen wird genau, was im Fenster steht, auch wenn sich der Vorschlag dahinter inzwischen ändert.
+    if (o && o.type === 'plan' && !o.plan) o.plan = this._plans[o.key];
+    if (!o || (o.type === 'plan' && !o.plan)) return '';
+    let more = '';
     let body = '';
     let foot = '';
     let title = '';
@@ -571,6 +724,15 @@ class HaWeekendCard extends HTMLElement {
       const day = new Date(o.e.best.start).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
       body = `<div class="when">${esc(day)}, ${esc(whenText(o.e))}</div><div class="where">${esc([o.e.place, o.e.age].filter(Boolean).join(', '))}</div>${o.e.text ? `<p>${esc(o.e.text)}</p>` : ''}${o.e.price ? `<p>Eintritt: ${esc(o.e.price)}</p>` : ''}`;
       foot = o.e.source ? `Quelle: ${o.e.source}` : '';
+    } else if (o.type === 'plan') {
+      const plan = o.plan;
+      const to = this._target();
+      const day = new Date(plan[0].start);
+      title = `Vorschlag für ${day.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}`;
+      body = plan.map((s) => `<div class="st"><span>${esc(this._span(s))}</span><b>${esc(s.name)}</b><span>${esc(s.sub)}</span>${s.leave ? `<span>${this._leave(s)}, ${s.about ? 'etwa ' : ''}${s.min} Minuten Fahrt</span>` : ''}</div>`).join('')
+        + `${plan.some((s) => s.kind === 'place') ? '<p>Öffnungszeiten bitte vorher prüfen, die kennt die Karte nicht.</p>' : ''}${o.error ? `<p class="err" role="alert">${o.error}</p>` : ''}`;
+      foot = to ? `Kommt in den Kalender ${to.name}` : 'Kein Kalender zum Eintragen gefunden';
+      more = `${this._planCount[o.key] > 1 ? `<button class="x" style="padding:0 20px" data-alt="${o.key}">Anderer Vorschlag</button>` : ''}${to ? `<button class="x on" id="enter"${this._entering ? ' disabled' : ''}>${this._entering ? 'Trägt ein …' : 'Eintragen'}</button>` : ''}`;
     } else if (o.type === 'place') {
       title = o.p.name;
       const drive = this._drive[o.p.name];
@@ -579,7 +741,7 @@ class HaWeekendCard extends HTMLElement {
       title = `${o.name}: alles auf einen Blick`;
       body = `<div class="l">${o.list.map((e) => this._event(e, true)).join('')}</div>`;
     }
-    return `<div class="veil"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${body}<div class="f"><span>${esc([foot, `Karte ${VERSION}`].filter(Boolean).join(', '))}</span><button class="x" id="close">${ic('close')}Schließen</button></div></div></div>`;
+    return `<div class="veil"><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${body}<div class="f"><span>${esc([foot, `Karte ${VERSION}`].filter(Boolean).join(', '))}</span>${more}<button class="x" id="close">${ic('close')}Schließen</button></div></div></div>`;
   }
 
   _foot(days, now) {
@@ -613,15 +775,21 @@ class HaWeekendCard extends HTMLElement {
     const week = weekend(now);
     const { out: raw, down } = this._raw();
     const home = this._home();
+    const mine = this._own();
+    const near = this._places.map((p) => ({ ...p, km: distanceKm(home, p) }));
     const days = week.map((day, i) => {
-      const own = familyDay(this._byCal, this._family, c.codes, day);
+      const own = familyDay(mine, this._family, c.codes, day);
       const free = this._ready || !this._family.length ? freeTime(own, day, now) : null;
       const weather = weatherDay(this._wx, day) || weatherDaily(this._daily, day);
       const all = eventsOf(raw, day, { now, own, hide: [].concat(c.hide), show: [].concat(c.show), home: c.town || '' });
+      for (const e of all) e.tight = tight(e, own, (driveOf(venue(e, near), this._drive) || {}).min, now);
       return { name: NAMES[i], day, own, free, weather, all, past: at(day, 20) < now };
     });
     let shown = [];
     let used = [];
+    let planned = [];
+    this._plans = {};
+    this._planCount = {};
     for (const x of days) {
       x.pick = pick(x.all, 3, shown);
       shown = shown.concat(x.pick);
@@ -630,10 +798,30 @@ class HaWeekendCard extends HTMLElement {
       used = used.concat(all.slice(0, PER_PAGE).map((p) => p.name));
       x.key = dayKey(x.day.getTime());
       x.pages = Math.ceil(all.length / PER_PAGE);
+      if (!x.past && x.free) {
+        // Zuerst, was auch in der Mitte und rechts steht; Orte der Veranstaltungen kommen aus der ganzen Liste.
+        const list = plans({ day: x.day, free: x.free, weather: x.weather, events: [...x.pick, ...x.all.filter((e) => !x.pick.includes(e))], places: all, venues: near, drive: this._drive, not: planned });
+        const n = list.length ? ((this._alt && this._alt[x.key]) || 0) % list.length : 0;
+        x.plan = list[n] || null;
+        x.plans = list.length;
+        this._planCount[x.key] = list.length;
+        if (x.plan) {
+          this._plans[x.key] = x.plan;
+          planned = planned.concat(list[0].map((s) => s.name));
+          const i = all.findIndex((p) => x.plan.some((s) => s.kind === 'place' && s.name === p.name));
+          if (this._follow === x.key && i >= 0) this._page = { ...this._page, [x.key]: Math.floor(i / PER_PAGE) };
+        }
+      }
       const page = ((((this._page && this._page[x.key]) || 0) % x.pages) + x.pages) % x.pages || 0;
       x.ideas = all.slice(page * PER_PAGE, (page + 1) * PER_PAGE);
     }
+    this._follow = null;
     const picked = days.flatMap((x) => x.ideas);
+    days.forEach((x, i) => x.ideas.forEach((p) => {
+      p.no = days.slice(0, i).reduce((n, o) => n + o.ideas.length, 0) + x.ideas.indexOf(p) + 1;
+      p.on = !!x.plan && x.plan.some((s) => s.name === p.name || (s.kind === 'event' && venue(s.item, [p])));
+    }));
+    const dots = c.map === false ? [] : picked.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
 
     const says = advice(days[0].past ? null : days[0].weather, days[1].weather);
     // Ohne die eigenen Kalender stimmt auch „freie Zeit“ nicht, deshalb zählen sie hier mit.
@@ -657,7 +845,7 @@ class HaWeekendCard extends HTMLElement {
       ? days.map((x) => `<div class="grp"><div class="gh"><b>${x.name}</b>${x.all.length > x.pick.length ? `<button class="more" ${this._tap({ type: 'list', name: x.name, list: x.all })}>${x.all.length - x.pick.length} weitere</button>` : ''}</div>${x.pick.length ? x.pick.map((e) => this._event(e)).join('') : `<div class="empty">${!this._ready ? 'Lädt …' : x.past ? 'Schon vorbei.' : 'Nichts gefunden.'}</div>`}</div>`).join('')
       : '<div class="empty">Noch keine Quellen eingetragen (events).</div>';
     const wohin = this._places.length
-      ? days.map((x) => `<div class="grp"><div class="gh"><b>${x.name}${x.weather && !x.past ? (x.weather.inside ? ' drinnen' : ' raus') : ''}</b>${x.pages > 1 ? `<span class="turn"><button data-turn="${x.key}|-1" aria-label="Vorige Ideen für ${x.name}">${ic('back')}</button><button data-turn="${x.key}|1" aria-label="Weitere Ideen für ${x.name}">${ic('next')}</button></span>` : ''}</div>${x.ideas.length ? x.ideas.map((p) => this._idea(p)).join('') : `<div class="empty">${x.past ? 'Schon vorbei.' : 'Kein passendes Ziel.'}</div>`}</div>`).join('')
+      ? days.map((x) => `<div class="grp"><div class="gh"><b>${x.name}${x.weather && !x.past ? (x.weather.inside ? ' drinnen' : ' raus') : ''}</b>${x.pages > 1 ? `<span class="turn"><button data-turn="${x.key}|-1" aria-label="Vorige Ideen für ${x.name}">${ic('back')}</button><button data-turn="${x.key}|1" aria-label="Weitere Ideen für ${x.name}">${ic('next')}</button></span>` : ''}</div>${x.ideas.length ? x.ideas.map((p) => (dots.length ? this._row(p) : this._idea(p))).join('') : `<div class="empty">${x.past ? 'Schon vorbei.' : 'Kein passendes Ziel.'}</div>`}</div>`).join('')
       : '<div class="empty">Noch keine Ausflugsziele eingetragen (places).</div>';
     const timed = picked.length && picked.every((p) => this._drive[p.name]);
 
@@ -667,12 +855,14 @@ ${this._sources.length ? `<button class="again${this._busy ? ' on' : ''}" id="ag
 <div class="clock"><b>${two(d.getHours())}:${two(d.getMinutes())}</b><span>${esc(d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }))}</span></div></header>
 <section class="c days${whole ? ' whole' : ''}" style="display:grid"><div></div>${heads}<div class="axis">${axis}</div>${days.map((x) => this._day(x, now, colH)).join('')}</section>
 <section class="c"><h3 style="margin-bottom:12px">Was ist los</h3>${los}</section>
-<section class="c"><h3 style="margin-bottom:12px">Ideen zum Wetter<em>${timed ? 'Fahrzeit' : ''}</em></h3>${wohin}</section>
+<section class="c${dots.length ? ' mapped' : ''}"><h3 style="margin-bottom:12px">Ideen zum Wetter<em>${timed ? 'Fahrzeit' : ''}</em></h3>${dots.length ? '<div id="map"></div>' : ''}${wohin}</section>
 ${this._foot(week, now)}${this._sheet()}`;
-    if (this._ready && this._wxTried) this._drives(picked);
+    if (this._ready && this._wxTried) this._drives([...new Map([...picked, ...days.flatMap((x) => [...(x.plan || []).filter((s) => s.kind === 'place').map((s) => s.item), ...x.pick.map((e) => venue(e, near)).filter(Boolean)])].map((p) => [p.name, p])).values()]);
+    const mapEl = dots.length ? this._map(dots) : null;
     if (html === this._html) return;
     this._html = html;
     this._stage.innerHTML = html;
+    if (mapEl) this._root.getElementById('map').replaceWith(mapEl);
     this._fit();
     if (this._open && this._focused !== this._open) this._root.getElementById('close').focus({ preventScroll: true });
     this._focused = this._open;

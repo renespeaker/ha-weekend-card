@@ -24,7 +24,7 @@ export const STATES = {
   'sensor.e10_lindenallee': { state: '1.67', attributes: { brand: 'Q1', street: 'Lindenallee', fuel_type: 'e10' } },
   'todo.einkauf': { state: '3', attributes: {} },
 };
-for (const id of Object.keys(CALENDARS)) STATES[id] = { state: 'off', attributes: {} };
+for (const id of Object.keys(CALENDARS)) STATES[id] = { state: 'off', attributes: { supported_features: id === 'calendar.familie' ? 1 : 0 } };
 export const TODO = ['Milch', 'Eier', 'Grillkohle', 'Brötchen'].map((summary) => ({ summary, status: 'needs_action' }));
 export const CONFIG = {
   theme: 'auto', town: 'Musterstadt',

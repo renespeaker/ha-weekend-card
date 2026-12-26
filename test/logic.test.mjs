@@ -143,3 +143,46 @@ test('Ideen zum Blättern: jedes Ziel genau einmal, jede Seite gemischt', () => 
   assert.equal(new Set(l.slice(0, 3).map((x) => x.icon)).size, 3);
   assert.equal(new Set(l.slice(3, 6).map((x) => x.icon)).size, 3);
 });
+
+test('Tagesvorschlag: ganzer Tag mit Ziel und Veranstaltung, Abfahrt vor dem Beginn', () => {
+  const free = L.freeTime([], sat, now);
+  const places = L.readPlaces(CONFIG.places).map((p) => ({ ...p, km: 10 })).filter((p) => p.where === 'out');
+  const e = { title: 'Theater', kind: 'kinder', place: 'Bühne', best: { start: L.at(sat, 15), end: L.at(sat, 16), known: true, allDay: false, clash: '' } };
+  const drive = { [places[0].name]: { min: 13 } };
+  const list = L.plans({ day: sat, free, events: [e], places, drive });
+  assert.deepEqual(list[0].map((s) => `${s.name} ${L.hm(s.start)}-${L.hm(s.end)} ${s.leave ? L.hm(s.leave) : '-'}`), [`${places[0].name} 10:00-12:30 9:45`, 'Theater 15:00-16:00 -']);
+  assert.equal(new Set(list.map((l) => l.map((s) => s.name).join())).size, list.length);
+  for (const l of list) for (const [i, s] of l.entries()) assert.ok(s.start >= free.start && s.end <= free.end && (!i || s.start - l[i - 1].end >= L.HOUR));
+  assert.ok(!L.plans({ day: sat, free, events: [e], places, drive, not: ['Theater'] }).flat().some((s) => s.name === 'Theater'));
+});
+
+test('Tagesvorschlag: kurze Zeit ein Ziel, zu weit oder ohne Zeit keines, draußen im Trockenen', () => {
+  const p = [{ name: 'Hof', where: 'out', town: '', km: 5 }];
+  const free = { start: L.at(sat, 15), end: L.at(sat, 18.5) };
+  const [a] = L.plans({ day: sat, free, places: p, drive: { Hof: { min: 13 } } });
+  assert.deepEqual([a.length, L.hm(a[0].start), L.hm(a[0].end), L.hm(a[0].leave)], [1, '15:30', '17:30', '15:15']);
+  assert.deepEqual(L.plans({ day: sat, free: { start: L.at(sat, 15), end: L.at(sat, 17) }, places: p, drive: { Hof: { min: 40 } } }), []);
+  assert.deepEqual(L.plans({ day: sat, free: null, places: p }), []);
+  const hours = [9, 10, 11, 12].map((hour) => ({ hour, wet: true })).concat([13, 14, 15, 16, 17].map((hour) => ({ hour, wet: false })));
+  assert.equal(L.hm(L.plans({ day: sat, free: L.freeTime([], sat, now), weather: { hours }, places: p })[0][0].start), '13:00');
+});
+
+test('Veranstaltung wird knapp, wenn die Fahrt nicht in die Lücke passt', () => {
+  const e = (a, b) => ({ kind: 'kinder', best: { start: L.at(sat, a), end: L.at(sat, b), known: true, clash: '' } });
+  const o = [{ start: L.at(sat, 12), end: L.at(sat, 15) }];
+  assert.equal(L.tight(e(15, 16), o, 9), 9);
+  assert.equal(L.tight(e(15.5, 16), o, 9), 0);
+  assert.equal(L.tight(e(10, 12), o, 9), 9);
+  assert.equal(L.tight(e(15, 16), o, undefined), 0);
+  assert.equal(L.tight(e(17, 18), o, 20, L.at(sat, 16.8)), 20);
+});
+
+test('Kleine Karte: alle Pins im Bild und auseinander, Kacheln decken die Fläche', () => {
+  const pts = [[51, 10], [51, 10], [51.001, 10.001], [51.2, 10.3], [50.9, 9.8]].map(([lat, lon]) => ({ lat, lon }));
+  const v = L.mapView(pts, 260, 296);
+  for (const q of v.pins) assert.ok(q.x >= 15 && q.x <= 245 && q.y >= 15 && q.y <= 281);
+  for (const [i, a] of v.pins.entries()) for (const b of v.pins.slice(i + 1)) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 22);
+  assert.ok(Math.min(...v.tiles.map((t) => t.left)) <= 0 && Math.max(...v.tiles.map((t) => t.left + t.size)) >= 260);
+  assert.ok(v.tiles.length <= 12);
+  assert.equal(L.mapView(pts.slice(0, 1), 260, 296).tiles[0].z, 13);
+});
