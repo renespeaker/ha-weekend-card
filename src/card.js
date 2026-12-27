@@ -30,7 +30,7 @@ import {
   cheapest,
 } from './logic.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -212,6 +212,9 @@ class HaWeekendCard extends HTMLElement {
       if (!/^(calendar|sensor)\./.test(o.entity || '')) throw new Error('ha-weekend-card: Unter "events" stehen Kalender (calendar.…) oder Feedparser-Sensoren (sensor.…)');
       o.kind = o.kind || 'kinder';
       if (!KINDS.includes(o.kind)) throw new Error('ha-weekend-card: "kind" ist kinder oder markt');
+      if (o.only != null) o.only = [].concat(o.only).map(String).filter(Boolean);
+      if (o.until != null && !(Number(o.until) > 0 && Number(o.until) <= 24)) throw new Error('ha-weekend-card: "until" ist eine Stunde, z. B. 20');
+      if (o.until != null) o.until = Number(o.until);
       return o;
     });
     this._places = readPlaces(c.places);
@@ -611,13 +614,13 @@ class HaWeekendCard extends HTMLElement {
       const st = states[s.entity];
       if (s.entity.startsWith('calendar.')) {
         if (this._down.has(s.entity)) down.push(s.name || s.entity);
-        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '' });
+        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
       } else {
         const list = st && st.attributes && st.attributes.entries;
         if (!Array.isArray(list) || st.state === 'unavailable') down.push(s.name || s.entity);
         for (const x of list || []) {
           const e = normFeed(x, s);
-          if (e) out.push({ ...e, kind: s.kind, source: s.name || '' });
+          if (e) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
         }
       }
     }

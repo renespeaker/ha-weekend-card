@@ -31,7 +31,7 @@ Von Montag an zeigt sie das kommende Wochenende, am Samstag und Sonntag das lauf
 |---|---|
 | `family` | Eigene Kalender: `entity`, `name`, `color`, `hide` (Termine mit diesen Wörtern weglassen) |
 | `codes` | Kürzel vor dem Doppelpunkt im Titel: `{ M: Mia }` macht aus „M: Turnen“ „Turnen, Mia“ |
-| `events` | Quellen für Veranstaltungen: `entity` (Kalender oder Feedparser-Sensor), `name`, `kind` (`kinder` oder `markt`), `category` (nur diese Kategorien des Feeds) |
+| `events` | Quellen für Veranstaltungen: `entity` (Kalender oder Feedparser-Sensor), `name`, `kind` (`kinder` oder `markt`), `category` (nur diese Kategorien des Feeds), `only` (nur Titel mit einem dieser Wörter; dann zählen auch ganztägige Feste bis 6 Tage), `until` (Beginn vor dieser Stunde, Standard `19`), `first: true` (bei der Auswahl für die Übersicht bevorzugen, etwa der eigene Ort) |
 | `hide`, `show` | Veranstaltungen mit diesen Wörtern im Titel weglassen, bzw. trotz Kurs-Filter zeigen |
 | `places` | Ausflugsziele: `name`, `town`, `at` (Breite, Länge), `where` (`drinnen`, `draußen`, `beides`), `icon`, `age` (ab), `season` (Monate, z. B. `"4-10"`), `note` |
 | `plan_calendar` | Kalender für „Einplanen“. Ohne Angabe der erste aus `family`, in den Home Assistant schreiben darf; `false` schaltet das Eintragen ab |

@@ -186,6 +186,9 @@ function advice(a, b) {
 // Kurse, Beratung, Angebote nur für Erwachsene: kein Ausflug fürs Wochenende.
 const NOT_FUN = /\bkurse?\b|\w*kurs\b|training|workout|lernförderung|nachhilfe|selbstverteidigung|gesprächs(abend|kreis)|selbsthilfe|beratung|sprechtag|sprechstunde|informations(abend|tag|veranstaltung)|infoabend|elternabend|studien|berufskolleg|berufsorient|mütter-väter|eltern-kind-café|stillcafé|trauer|abgesagt|entfällt|ausgebucht|schallplatten|briefmarken|ü\s?\d\d\b/i;
 
+// Sammelkalender tragen ohne bekanntes Ende einfach eine Stunde ein; im Text steht dann nur der Beginn.
+const NO_END = /Termin:[^\n]*,\s*\d{1,2}:\d{2}\s*(?:\n|$)/;
+
 const plain = (s) => String(s || '').replace(/<[^>]*>/g, ' ').replace(/&#8211;|&ndash;/g, '–').replace(/&#8222;|&#8220;|&#8221;|&quot;/g, '"').replace(/&#038;|&amp;/g, '&').replace(/&#8217;|&#039;/g, '’').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** „(5+)“, „ab 4 Jahren“, „für Kinder von 3 bis 6 Jahren“ → „ab 5 Jahren“ */
@@ -251,31 +254,35 @@ function sameTitle(a, b) {
 
 /**
  * Veranstaltungen eines Tages: aussortieren, Doppelte zusammenfassen, mit den eigenen Terminen abgleichen.
- * raw: [{ …Termin, kind: 'kinder'|'markt', source }]
+ * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt }]
  */
 function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = '', until = 19 } = {}) {
   const from = at(day, 0), to = at(shift(day, 1), 0);
   const out = [];
   for (const e of raw) {
     if (!e || !e.title || e.start >= to || (e.end > e.start ? e.end <= from : e.start < from)) continue;
+    if (e.only && !has(e.title, e.only)) continue;
     const market = e.kind === 'markt';
     const long = e.end - e.start;
-    if (e.allDay && (!market || long > 4 * 24 * HOUR)) continue; // Dauerausstellungen tragen oft nur ein Datum
+    // Dauerausstellungen tragen oft nur ein Datum; gezielt ausgewählte Feste dürfen das auch.
+    if (e.allDay && (!(market || e.only) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
     if (!e.allDay && (long > 14 * HOUR || e.start < from)) continue;
     if (has(e.title, hide) || (NOT_FUN.test(e.title) && !has(e.title, show))) continue;
-    if (!e.allDay && e.start >= at(day, until)) continue;
-    const stop = e.allDay ? to : e.end > e.start ? e.end : e.start + 1.5 * HOUR;
+    if (!e.allDay && e.start >= at(day, e.until || until)) continue;
+    const known = e.end > e.start && !(long === HOUR && NO_END.test(e.description));
+    const stop = e.allDay ? to : known ? e.end : e.start + 1.5 * HOUR;
     if (stop <= now || (!market && !e.allDay && e.start < now - HOUR / 2)) continue;
-    const slot = { start: e.start, end: stop, known: e.end > e.start, allDay: e.allDay };
+    const slot = { start: e.start, end: stop, known, allDay: e.allDay };
     const twin = out.find((o) => sameTitle(o.title, e.title));
     if (twin) {
       const s = twin.slots.find((x) => x.start === slot.start);
       if (!s) twin.slots.push(slot);
       else if (!s.known && slot.known) Object.assign(s, slot);
       for (const k of ['place', 'text', 'price', 'age']) if (!twin[k]) twin[k] = info(e, home)[k];
+      if (e.first) twin.first = true;
       continue;
     }
-    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, slots: [slot], ...info(e, home) });
+    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, slots: [slot], ...info(e, home) });
   }
   const busy = own.filter((x) => !x.whole);
   for (const e of out) {
@@ -294,9 +301,9 @@ function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = ''
 }
 const info = (e, home) => ({ place: placeOf(e.location, home), text: textOf(e.description), price: priceOf(e.description), age: ageOf(`${e.title} ${textOf(e.description)}`) });
 
-/** Die besten `n` je Tag, höchstens ein Markt, solange genug anderes da ist; am zweiten Tag lieber etwas Neues. */
+/** Die besten `n` je Tag, Quellen mit `first` zuerst, höchstens ein Markt, solange genug anderes da ist; am zweiten Tag lieber etwas Neues. */
 function pick(list, n, before = []) {
-  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' ? 0 : 0.5);
+  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0);
   const sorted = list.map((e, i) => ({ e, i, s: score(e) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.e);
   const market = sorted.filter((e) => e.kind === 'markt');
   const kids = sorted.filter((e) => e.kind !== 'markt');
@@ -551,7 +558,7 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -733,6 +740,9 @@ class HaWeekendCard extends HTMLElement {
       if (!/^(calendar|sensor)\./.test(o.entity || '')) throw new Error('ha-weekend-card: Unter "events" stehen Kalender (calendar.…) oder Feedparser-Sensoren (sensor.…)');
       o.kind = o.kind || 'kinder';
       if (!KINDS.includes(o.kind)) throw new Error('ha-weekend-card: "kind" ist kinder oder markt');
+      if (o.only != null) o.only = [].concat(o.only).map(String).filter(Boolean);
+      if (o.until != null && !(Number(o.until) > 0 && Number(o.until) <= 24)) throw new Error('ha-weekend-card: "until" ist eine Stunde, z. B. 20');
+      if (o.until != null) o.until = Number(o.until);
       return o;
     });
     this._places = readPlaces(c.places);
@@ -1132,13 +1142,13 @@ class HaWeekendCard extends HTMLElement {
       const st = states[s.entity];
       if (s.entity.startsWith('calendar.')) {
         if (this._down.has(s.entity)) down.push(s.name || s.entity);
-        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '' });
+        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
       } else {
         const list = st && st.attributes && st.attributes.entries;
         if (!Array.isArray(list) || st.state === 'unavailable') down.push(s.name || s.entity);
         for (const x of list || []) {
           const e = normFeed(x, s);
-          if (e) out.push({ ...e, kind: s.kind, source: s.name || '' });
+          if (e) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
         }
       }
     }

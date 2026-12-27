@@ -76,10 +76,23 @@ test('Veranstaltungen: Dauertermine, Vergangenes und Abendtermine fehlen', () =>
   assert.deepEqual(L.eventsOf(all, sat, { now, hide: ['zirkus'] }).map((x) => x.title), ['Puppenbühne']);
 });
 
+test('Quelle mit Auswahlwörtern, eigener Uhrzeitgrenze und erfundenem Ende', () => {
+  const e = (title, a, b, more) => ({ title, start: L.at(sat, a), end: L.at(sat, b), kind: 'kinder', location: '', description: '', ...more });
+  const only = ['Karnevalszug', 'Kirmes'];
+  const all = [e('Prunksitzung', 15, 18, { only }), e('Kirmes Lindenau', 0, 120, { only, allDay: true }), e('Karnevalszug', 13, 14, { only, description: '• Termin: Sa, 2. Januar, 13:00\n• Ort: Markt' }), e('Kirmes ohne Ende', 0, 24 * 9, { only, allDay: true })];
+  const r = L.eventsOf(all, sat, { now });
+  assert.deepEqual(r.map((x) => `${x.title}|${L.whenText(x)}`), ['Kirmes Lindenau|ganztägig', 'Karnevalszug|13:00 Uhr']);
+  assert.equal(L.whenText(L.eventsOf([e('Basteln', 13, 14, { description: '• Termin: Sa, 2. Januar, 13:00 bis 14:00\n' })], sat, { now })[0]), '13:00 bis 14:00 Uhr');
+  assert.equal(L.eventsOf([e('Baumleuchten', 19, 20)], sat, { now }).length, 0);
+  assert.equal(L.eventsOf([e('Baumleuchten', 19, 20, { until: 20 })], sat, { now }).length, 1);
+});
+
 test('Auswahl: höchstens ein Markt, Passendes zuerst', () => {
   const e = (title, h, kind, clash = '') => ({ title, kind, clash, best: { start: h } });
   const l = [e('M1', 1, 'markt'), e('M2', 2, 'markt'), e('K1', 3, 'kinder', 'x'), e('K2', 4, 'kinder'), e('K3', 5, 'kinder')];
   assert.deepEqual(L.pick(l, 3).map((x) => x.title), ['M1', 'K2', 'K3']);
+  assert.deepEqual(L.pick([...l, { ...e('K4', 6, 'kinder'), first: true }], 3).map((x) => x.title), ['M1', 'K2', 'K4']);
+  assert.deepEqual(L.pick([...l, { ...e('K4', 6, 'kinder', 'x'), first: true }], 3).map((x) => x.title), ['M1', 'K2', 'K3']);
   assert.deepEqual(L.pick(l.slice(0, 2), 3).map((x) => x.title), ['M1', 'M2']);
 });
 
