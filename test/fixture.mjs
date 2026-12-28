@@ -27,7 +27,7 @@ export const STATES = {
 for (const id of Object.keys(CALENDARS)) STATES[id] = { state: 'off', attributes: { supported_features: id === 'calendar.familie' ? 1 : 0 } };
 export const TODO = ['Milch', 'Eier', 'Grillkohle', 'Brötchen'].map((summary) => ({ summary, status: 'needs_action' }));
 export const CONFIG = {
-  theme: 'auto', town: 'Musterstadt', route: true,
+  theme: 'auto', town: 'Musterstadt', route: true, bike: 8,
   family: [{ entity: 'calendar.familie', name: 'Familie' }, { entity: 'calendar.mia', name: 'Mia', color: '#6FA38C' }, { entity: 'calendar.leo', name: 'Leo', color: '#C98572' }],
   codes: { A: 'Anna' },
   events: [{ entity: 'calendar.kinder', name: 'Familienkalender' }, { entity: 'sensor.termine_stadt', name: 'Stadt Musterstadt' }, { entity: 'calendar.maerkte', name: 'Marktkalender', kind: 'markt' }],
@@ -39,6 +39,7 @@ export const CONFIG = {
     { name: 'Burgruine', town: 'Bergdorf', at: [51.09, 9.9], where: 'draußen', icon: 'burg', age: 4 },
     { name: 'Hallenbad', town: 'Musterstadt', at: [51.02, 9.98], where: 'drinnen', icon: 'schwimmen' },
     { name: 'Naturmuseum', town: 'Musterstadt', at: [50.98, 10.05], where: 'drinnen', icon: 'museum', age: 3 },
+    { name: 'Rund um den See', town: 'Seedorf', where: 'draußen', icon: 'wandern', length: 4.3, heights: [180, 215], note: 'Mit Rastplatz am Ufer.', track: 'wwnvH_lm|@wHaDaJk@mIfB{F`G}BfKGjNdAxOpAtO`@fNa@~KqAtIeAxGFzF|BvFzFdGlItG`JtGvHpFrF`DvDj@jDgBlEaGhGgKxHkNpHyO~EuOrAgNsA_L_FuIqHyGyH{FiGwFmEeGkDuGwDuGsFqF' },
     { name: 'Waldlehrpfad', town: 'Bergdorf', at: [51.08, 9.92], where: 'draußen', icon: 'natur' },
     { name: 'Ziegenhof', town: 'Lindenau', at: [51.07, 10.1], where: 'draußen', icon: 'bauernhof' },
     { name: 'Spielzeugmuseum', town: 'Bergdorf', at: [51.1, 9.88], where: 'drinnen', icon: 'museum', age: 5 },

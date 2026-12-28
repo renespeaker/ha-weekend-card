@@ -332,16 +332,54 @@ function distanceKm(a, b) {
 
 const WO = { drinnen: 'in', 'draußen': 'out', draussen: 'out', beides: 'both' };
 
+/** Verlauf einer Tour aus der Kurzschreibweise von Google (Encoded Polyline, 5 Stellen) als [[lon, lat], …]. */
+function readTrack(text) {
+  const out = [];
+  let i = 0, lat = 0, lon = 0;
+  const next = () => {
+    let v = 0, shiftBy = 0, b;
+    do {
+      b = text.charCodeAt(i) - 63;
+      i += 1;
+      if (!(b >= 0 && b < 64)) return NaN;
+      v |= (b & 31) << shiftBy;
+      shiftBy += 5;
+    } while (b >= 32);
+    return v & 1 ? ~(v >> 1) : v >> 1;
+  };
+  while (i < text.length) {
+    lat += next();
+    lon += next();
+    out.push([lon / 1e5, lat / 1e5]);
+  }
+  return out.length > 1 && out.every(([x, y]) => Math.abs(x) <= 180 && Math.abs(y) <= 90) ? out : null;
+}
+
+/** Dauer in Worten für ein Tempo in km/h, bewusst grob. */
+function pace(km, speed) {
+  const min = (km / speed) * 60;
+  if (min < 55) return `etwa ${Math.max(5, Math.round(min / 5) * 5)} Minuten`;
+  const half = Math.round(min / 30);
+  return half === 2 ? 'etwa 1 Stunde' : `etwa ${Math.floor(half / 2)}${half % 2 ? '½' : ''} Stunden`;
+}
+
+/** Was die große Karte zu einem Ziel zeigen kann: die Runde zu Fuß, die Fahrt mit dem Auto, die Radstrecke. */
+const modes = (p, { home, bike }) => [p.track && 'walk', home && 'car', home && bike && p.km !== null && p.km <= bike && 'bike'].filter(Boolean);
+
 /** Ausflugsziele aus der Konfiguration prüfen. `at` = [Breite, Länge], `season` = "3-11" (Monate). */
 function readPlaces(list) {
   return (Array.isArray(list) ? list : []).map((p, i) => {
     if (!p || !p.name) throw new Error(`ha-weekend-card: places, Eintrag ${i + 1}: "name" fehlt`);
     const where = WO[String(p.where || 'beides').toLowerCase()];
     if (!where) throw new Error(`ha-weekend-card: places, „${p.name}“: "where" ist drinnen, draußen oder beides`);
-    const c = Array.isArray(p.at) ? p.at.map(Number) : String(p.at || '').split(',').map(Number);
+    const track = p.track ? readTrack(String(p.track)) : null;
+    if (p.track && !track) throw new Error(`ha-weekend-card: places, „${p.name}“: "track" ist kein gültiger Verlauf (Encoded Polyline)`);
+    const c = Array.isArray(p.at) ? p.at.map(Number) : !p.at && track ? [track[0][1], track[0][0]] : String(p.at || '').split(',').map(Number);
+    const point = ([lon, lat]) => ({ lat, lon });
+    const length = !track ? 0 : Number(p.length) > 0 ? Number(p.length) : track.slice(1).reduce((n, q, k) => n + distanceKm(point(track[k]), point(q)), 0);
     const s = String(p.season || '').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
     if (p.season && !s) throw new Error(`ha-weekend-card: places, „${p.name}“: "season" als Monate schreiben, z. B. "3-11"`);
-    return { name: String(p.name), town: String(p.town || ''), lat: c.length === 2 ? c[0] : NaN, lon: c.length === 2 ? c[1] : NaN, where, icon: p.icon || '', age: Number(p.age) || 0, note: String(p.note || ''), season: s ? [Number(s[1]), Number(s[2])] : null };
+    return { name: String(p.name), town: String(p.town || ''), lat: c.length === 2 ? c[0] : NaN, lon: c.length === 2 ? c[1] : NaN, where, icon: p.icon || '', age: Number(p.age) || 0, note: String(p.note || ''), track, length, round: !!track && distanceKm(point(track[0]), point(track[track.length - 1])) < 0.15, heights: Array.isArray(p.heights) && p.heights.length === 2 ? p.heights.map(Number) : null, season: s ? [Number(s[1]), Number(s[2])] : null };
   });
 }
 
@@ -453,7 +491,7 @@ function plans({ day, free, weather, events = [], places = [], venues = places, 
     if (size < 1.25 * HOUR) return null;
     let best = first;
     if (p.where !== 'in') for (let t = first; t + size <= last; t += HALF) if (wet(t, t + size) < wet(best, best + size)) best = t;
-    return { kind: 'place', name: p.name, sub: [p.town, { in: 'drinnen', out: 'draußen' }[p.where]].filter(Boolean).join(', '), start: best, end: Math.floor((best + size) / (HALF / 2)) * (HALF / 2), known: true, way, item: p, ...(d ? { ...d, leave: Math.floor((best - way) / FIVE) * FIVE } : { leave: null, min: 0, about: true }) };
+    return { kind: 'place', name: p.name, sub: [p.town, p.track ? 'Wandern' : { in: 'drinnen', out: 'draußen' }[p.where]].filter(Boolean).join(', '), start: best, end: Math.floor((best + size) / (HALF / 2)) * (HALF / 2), known: true, way, item: p, ...(d ? { ...d, leave: Math.floor((best - way) / FIVE) * FIVE } : { leave: null, min: 0, about: true }) };
   };
 
   const ev = events.filter((e) => !not.some((n) => sameTitle(n, e.title))).map(event).filter(Boolean);
@@ -577,7 +615,7 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -595,6 +633,10 @@ const MAP_W = 260;
 const MAP_H = 296;
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ROUTER = 'https://routing.openstreetmap.de/routed-car/route/v1/driving'; // Streckendienst des FOSSGIS e.V.
+const BIKE = 'https://routing.openstreetmap.de/routed-bike/route/v1/driving';
+const WALK_SPEED = 3, BIKE_SPEED = 10; // km/h mit Kindern
+const MODES = { walk: 'Runde', car: 'Auto', bike: 'Fahrrad' };
+const num = (x) => (x < 10 ? x.toFixed(1).replace('.', ',') : String(Math.round(x)));
 const BIG_W = 800, BIG_H = 896;
 const CREATE_EVENT = 1; // CalendarEntityFeature in Home Assistant
 const KEEP = 15 * 60000; // so lange zeigt die Karte Eingeplantes selbst, falls der Kalender nachhängt
@@ -621,13 +663,14 @@ const P = {
   toben: '<circle cx="12" cy="12" r="8.500"/><path d="M4 9.500c5 2 11 2 16 0M9.500 4c2 5 2 11 0 16"/>',
   bauernhof: '<path d="M3 21V10l9-6 9 6v11zM8 21v-7h8v7M8 14l8 7M16 14l-8 7"/>',
   park: '<path d="M12 21v-7M12 14c-4 0-6-2-6-5 0-3.500 3-6 6-6s6 2.500 6 6c0 3-2 5-6 5zM5 21h14"/>',
+  wandern: '<circle cx="13" cy="4" r="1.800"/><path d="M12.500 8 9 11v4M12.500 8l1 5 3 3v5M12.500 8l3 3h3M11.500 14.500 8 21M19 9v12"/>',
   ziel: '<path d="M12 21s7-6.500 7-11.500A7 7 0 0 0 5 9.500C5 14.500 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
   cart: '<path d="M3 4h2.500l2.300 11h10.400L20.500 8H6.300"/><circle cx="9" cy="19" r="1.500"/><circle cx="17" cy="19" r="1.500"/>',
   fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M7 7h4v4H7zM14 12h2a1.500 1.500 0 0 1 1.500 1.500V17a1.700 1.700 0 0 0 3.500 0V9l-3-3"/>',
   shop: '<path d="M4 10v10h16V10M3 10l2-6h14l2 6zM9.500 20v-6h5v6"/>',
   bin: '<path d="M5 7h14M9 7V4h6v3M6.500 7l1 14h9l1-14M10.500 11v6M13.500 11v6"/>',
 };
-const PLACE_ICONS = ['tiere', 'spielplatz', 'natur', 'schwimmen', 'museum', 'burg', 'toben', 'bauernhof', 'park'];
+const PLACE_ICONS = ['tiere', 'spielplatz', 'natur', 'schwimmen', 'museum', 'burg', 'toben', 'bauernhof', 'park', 'wandern'];
 const ic = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.ziel}</svg>`;
 const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const NAMES = ['Samstag', 'Sonntag'];
@@ -728,6 +771,7 @@ button.map{display:block;width:100%}
 .wide .side h4{font-size:18px;margin:22px 0 4px}
 .wide .row{height:76px;grid-template-columns:44px minmax(0,1fr) auto;border-top:1px solid var(--line)}.wide .row .n{font-size:17px}.wide .row .p{font-size:14px}.wide .row .m{font-size:20px}
 .wide .all{align-self:flex-start;height:48px;padding:0 18px 0 10px;border:1px solid var(--border);border-radius:10px;font-weight:600;font-size:16px;display:flex;align-items:center;gap:6px;margin-bottom:22px;flex:none}
+.wide .modes{display:flex;gap:8px;margin-top:20px;flex:none}.wide .modes .btn{flex:1;height:48px}
 .wide .big{font-size:40px;font-weight:700;line-height:1.1;margin-top:24px}.wide .big small{font-size:20px;font-weight:600;margin-left:6px}
 .wide .where{margin-top:6px}.wide .via{font-size:18px;font-weight:600;margin-top:8px;line-height:1.35}
 .wide .sub{font-size:16px;color:var(--muted);margin-top:6px;line-height:1.4}
@@ -787,6 +831,8 @@ class HaWeekendCard extends HTMLElement {
     this._places = readPlaces(c.places);
     if (c.plan_calendar && !/^calendar\./.test(c.plan_calendar)) throw new Error('ha-weekend-card: "plan_calendar" ist ein Kalender (calendar.…) oder false');
     if (c.route && c.route !== true && !/^https:\/\//.test(c.route)) throw new Error('ha-weekend-card: "route" ist true, false oder die Adresse eines OSRM-Dienstes (https://…)');
+    if (c.bike && !(Number(c.bike) > 0)) throw new Error('ha-weekend-card: "bike" ist die größte Entfernung in Kilometern, z. B. 8');
+    if (c.bike && c.route !== true) throw new Error('ha-weekend-card: "bike" braucht "route: true"');
     this._ways = {};
     this._wasteCals = [].concat(c.waste || []);
     this._sundays = [].concat(c.open_sundays || []);
@@ -1075,25 +1121,28 @@ class HaWeekendCard extends HTMLElement {
     this._driving = false;
   }
 
-  /** Verlauf der Straße zum gewählten Ziel, nur mit `route`; der Start ist auf etwa 100 m gerundet. */
-  async _way(p) {
+  /** Verlauf der Strecke zum gewählten Ziel, nur mit `route`; der Start ist auf etwa 100 m gerundet. */
+  async _way(p, mode) {
     const home = this._home();
-    if (!this._config.route || !home || this._ways[p.name]) return;
+    const key = `${mode}|${p.name}`;
+    if (mode === 'walk' || !this._config.route || !home || this._ways[key]) return;
     const ways = this._ways;
-    ways[p.name] = { line: null };
+    ways[key] = { line: null };
     try {
-      const url = this._config.route === true ? ROUTER : String(this._config.route).replace(/\/$/, '');
+      const url = mode === 'bike' ? BIKE : this._config.route === true ? ROUTER : String(this._config.route).replace(/\/$/, '');
       const r = await fetch(`${url}/${home.lon.toFixed(3)},${home.lat.toFixed(3)};${p.lon},${p.lat}?overview=full&geometries=geojson`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
-      const line = j && j.routes && j.routes[0] && j.routes[0].geometry && j.routes[0].geometry.coordinates;
+      const way = j && j.routes && j.routes[0];
+      const line = way && way.geometry && way.geometry.coordinates;
       if (!Array.isArray(line) || line.length < 2) throw new Error('keine Strecke');
-      ways[p.name].line = line;
-      this._queue();
+      Object.assign(ways[key], { line, km: Number(way.distance) / 1000 });
     } catch (e) {
       console.warn('ha-weekend-card: Streckenverlauf nicht verfügbar', p.name, e);
-      setTimeout(() => { delete ways[p.name]; }, 60000); // danach beim nächsten Antippen noch einmal versuchen
+      ways[key].failed = true;
+      setTimeout(() => { delete ways[key]; }, 60000); // danach beim nächsten Antippen noch einmal versuchen
     }
+    this._queue();
   }
 
   /* ---------- Bedienung ---------- */
@@ -1121,6 +1170,11 @@ class HaWeekendCard extends HTMLElement {
       this._turned = this._now().getTime();
       if (this._open) this._show({ type: 'plan', key });
       this._queue();
+      return;
+    }
+    const mode = path.find((n) => n.dataset && n.dataset.mode !== undefined);
+    if (mode && this._open && this._open.type === 'map') {
+      this._pick(this._open, this._open.sel, mode.dataset.mode);
       return;
     }
     const sel = path.find((n) => n.dataset && n.dataset.sel !== undefined);
@@ -1205,12 +1259,17 @@ class HaWeekendCard extends HTMLElement {
     this._queue();
   }
 
+  _modes(p) { return modes(p, { home: !!this._home(), bike: Number(this._config.bike) || 0 }); }
+
   /** In der großen Karte ein Ziel wählen, leer zeigt wieder alle. */
-  _pick(o, name) {
+  _pick(o, name, mode) {
     o.sel = name || '';
     this._until = this._now().getTime() + CLOSE_AFTER;
     const p = o.list.find((x) => x.name === o.sel);
-    if (p) this._way(p);
+    if (p) {
+      o.mode = mode || this._modes(p)[0] || '';
+      this._way(p, o.mode);
+    }
     this._queue();
   }
 
@@ -1304,14 +1363,14 @@ class HaWeekendCard extends HTMLElement {
   /** Dasselbe als Zeile unter der kleinen Karte, mit der Nummer des Pins. */
   _row(p, big) {
     const d = driveOf(p, this._drive);
-    const sub = [p.town, p.age ? `ab ${p.age}` : ''].filter(Boolean).join(', ');
+    const sub = [p.town, p.track ? `${p.round ? 'Runde' : 'Weg'} ${num(p.length)} km` : '', p.age ? `ab ${p.age}` : ''].filter(Boolean).join(', ');
     const m = d && !d.about ? `${d.min}<small>Min.</small>` : p.km !== null ? `${p.km < 10 ? p.km.toFixed(1).replace('.', ',') : Math.round(p.km)}<small>km</small>` : '';
     return `<button class="row" ${big ? `data-sel="${esc(p.name)}"` : this._tap(Number.isFinite(p.lat) && Number.isFinite(p.lon) ? { type: 'map', list: this._spots, sel: p.name } : { type: 'place', p })}><span class="pin${p.on ? ' on' : ''}">${p.no}</span><span style="min-width:0"><span class="n cut">${esc(p.name)}</span><span class="p cut" style="display:block">${esc(sub)}</span></span><span class="m">${m}</span></button>`;
   }
 
   /** Karten bleiben beim Neuzeichnen als Element erhalten, damit sie nicht jede Minute flackern. */
   _map(slot, list, w, h, opt = {}) {
-    const key = JSON.stringify([this._config.tiles, opt.dash, opt.line && opt.line.length, opt.fixed, list.map((p) => [p.no, p.on, p.lat, p.lon])]);
+    const key = JSON.stringify([this._config.tiles, opt.id, opt.dash, opt.line && opt.line.length, opt.fixed, list.map((p) => [p.no, p.on, p.lat, p.lon])]);
     this._maps = this._maps || {};
     const old = this._maps[slot];
     if (old && old.key === key) return old.el;
@@ -1333,7 +1392,7 @@ class HaWeekendCard extends HTMLElement {
       return small || opt.fixed ? `<span class="pin${p.on || opt.fixed ? ' on' : ''}" ${at}>${p.no}</span>` : `<button class="pin${p.on ? ' on' : ''}" ${at} data-sel="${esc(p.name)}" aria-label="${esc(p.name)}">${p.no}</button>`;
     };
     // Home Assistant unterdrückt den Referer, die Kachel-Server von OpenStreetMap verlangen ihn.
-    el.innerHTML = `${v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('')}${way}${v.pins.map((q, i) => pin(list[i], q)).join('')}<i>© OpenStreetMap${opt.line && this._config.route === true ? ', Strecke: OSRM, FOSSGIS' : ''}</i>${small ? `<span class="zoom">${ic('big')}</span>` : ''}`;
+    el.innerHTML = `${v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('')}${way}${v.pins.map((q, i) => pin(list[i], q)).join('')}<i>© OpenStreetMap${opt.line && opt.id !== 'walk' && this._config.route === true ? ', Strecke: OSRM, FOSSGIS' : ''}</i>${small ? `<span class="zoom">${ic('big')}</span>` : ''}`;
     el.querySelectorAll('img').forEach((x) => { x.onerror = () => { x.style.visibility = 'hidden'; }; });
     this._maps[slot] = { key, el };
     return el;
@@ -1347,23 +1406,33 @@ class HaWeekendCard extends HTMLElement {
     const p = o.list.find((x) => x.name === o.sel);
     const look = { pad: 70, gap: 50, zoomMax: 15 };
     if (!p) return this._map('big', [...start, ...o.list], BIG_W, BIG_H, look);
-    const line = (this._ways[p.name] || {}).line;
-    return this._map('big', [...start, p], BIG_W, BIG_H, { ...look, fixed: true, ...(line ? { line } : { dash: !!home }) });
+    if (o.mode === 'walk') return this._map('big', [{ ...p, lon: p.track[0][0], lat: p.track[0][1] }], BIG_W, BIG_H, { ...look, id: 'walk', fixed: true, line: p.track });
+    const line = (this._ways[`${o.mode}|${p.name}`] || {}).line;
+    return this._map('big', [...start, p], BIG_W, BIG_H, { ...look, id: o.mode, fixed: true, ...(line ? { line } : { dash: !!home }) });
   }
 
   _mapSheet(o) {
     const p = o.list.find((x) => x.name === o.sel);
     let side;
     if (p) {
-      const d = this._drive[p.name];
-      const km = (x) => `${x < 10 ? x.toFixed(1).replace('.', ',') : Math.round(x)} km`;
       const w = p.when.weather;
-      const drawn = (this._ways[p.name] || {}).line;
-      const drive = d
-        ? `<div class="big">${d.min}<small>Minuten Fahrt</small></div>${d.km ? `<div class="sub">${km(d.km)} mit dem Auto</div>` : ''}${d.via ? `<div class="via">über ${esc(d.via)}</div>` : ''}${d.other ? `<div class="sub">oder ${d.other.min} Minuten über ${esc(d.other.via)}</div>` : ''}`
-        : p.km !== null ? `<div class="big">${km(p.km)}<small>Luftlinie</small></div>` : '';
-      const hint = drawn ? 'Die Linie zeigt die übliche Strecke, ohne Stau.' : p.km !== null ? 'Die gepunktete Linie zeigt nur die Richtung.' : '';
-      side = `<button class="all" data-sel="">${ic('back')}Alle Ziele</button><h2>${esc(p.name)}</h2><div class="where">${esc([p.town, p.age ? `ab ${p.age} Jahren` : ''].filter(Boolean).join(', '))}</div>${drive}${hint ? `<div class="sub">${hint}</div>` : ''}<hr>${p.note ? `<p>${esc(p.note)}</p>` : ''}${w ? `<div class="via" style="margin-top:16px">${p.when.name}: ${w.max}°, ${esc(w.text)}</div>` : ''}<div class="sub">Öffnungszeiten bitte vorher prüfen, die kennt die Karte nicht.</div>`;
+      const list = this._modes(p);
+      const way = this._ways[`${o.mode}|${p.name}`] || {};
+      const tabs = list.length > 1 ? `<div class="modes">${list.map((m) => `<button class="btn${m === o.mode ? ' on' : ''}" data-mode="${m}" aria-pressed="${m === o.mode}">${MODES[m]}</button>`).join('')}</div>` : '';
+      let drive = '';
+      let hint = '';
+      if (o.mode === 'walk') {
+        drive = `<div class="big">${num(p.length)}<small>km ${p.round ? 'Rundweg' : 'zu Fuß'}</small></div><div class="sub">${pace(p.length, WALK_SPEED)} mit Kindern, ohne Pausen</div>${p.heights ? `<div class="sub">zwischen ${p.heights[0]} und ${p.heights[1]} m Höhe</div>` : ''}`;
+      } else if (o.mode === 'bike') {
+        drive = way.line ? `<div class="big">${num(way.km)}<small>km je Strecke</small></div><div class="sub">${pace(way.km, BIKE_SPEED)} mit Kindern, ohne Pausen</div>` : `<div class="sub">${way.failed ? 'Die Radstrecke ist gerade nicht verfügbar.' : 'Radstrecke wird geladen …'}</div>`;
+      } else {
+        const d = this._drive[p.name];
+        drive = d
+          ? `<div class="big">${d.min}<small>Minuten Fahrt</small></div>${d.km ? `<div class="sub">${num(d.km)} km mit dem Auto</div>` : ''}${d.via ? `<div class="via">über ${esc(d.via)}</div>` : ''}${d.other ? `<div class="sub">oder ${d.other.min} Minuten über ${esc(d.other.via)}</div>` : ''}`
+          : p.km !== null ? `<div class="big">${num(p.km)}<small>km Luftlinie</small></div>` : '';
+        hint = way.line ? 'Die Linie zeigt die übliche Strecke, ohne Stau.' : p.km !== null ? 'Die gepunktete Linie zeigt nur die Richtung.' : '';
+      }
+      side = `<button class="all" data-sel="">${ic('back')}Alle Ziele</button><h2>${esc(p.name)}</h2><div class="where">${esc([p.town, p.age ? `ab ${p.age} Jahren` : ''].filter(Boolean).join(', '))}</div>${tabs}${drive}${hint ? `<div class="sub">${hint}</div>` : ''}<hr>${p.note ? `<p>${esc(p.note)}</p>` : ''}${w ? `<div class="via" style="margin-top:16px">${p.when.name}: ${w.max}°, ${esc(w.text)}</div>` : ''}<div class="sub">${p.track ? 'Wegverlauf aus OpenStreetMap, vor Ort gilt die Beschilderung.' : 'Öffnungszeiten bitte vorher prüfen, die kennt die Karte nicht.'}</div>`;
     } else {
       side = `<h2>Ausflugsideen</h2>${NAMES.map((n) => [n, o.list.filter((x) => x.when.name === n)]).filter((x) => x[1].length).map(([n, l]) => `<h4>${n}</h4>${l.map((x) => this._row(x, true)).join('')}`).join('')}`;
     }
