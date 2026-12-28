@@ -30,7 +30,7 @@ import {
   cheapest,
 } from './logic.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -614,13 +614,13 @@ class HaWeekendCard extends HTMLElement {
       const st = states[s.entity];
       if (s.entity.startsWith('calendar.')) {
         if (this._down.has(s.entity)) down.push(s.name || s.entity);
-        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
+        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first, last: s.last, wholeDay: s.all_day });
       } else {
         const list = st && st.attributes && st.attributes.entries;
         if (!Array.isArray(list) || st.state === 'unavailable') down.push(s.name || s.entity);
         for (const x of list || []) {
           const e = normFeed(x, s);
-          if (e) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
+          if (e) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first, last: s.last, wholeDay: s.all_day });
         }
       }
     }

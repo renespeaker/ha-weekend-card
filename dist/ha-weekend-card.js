@@ -254,7 +254,7 @@ function sameTitle(a, b) {
 
 /**
  * Veranstaltungen eines Tages: aussortieren, Doppelte zusammenfassen, mit den eigenen Terminen abgleichen.
- * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt }]
+ * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt, last?: nachrangig, wholeDay?: auch ganztägige }]
  */
 function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = '', until = 19 } = {}) {
   const from = at(day, 0), to = at(shift(day, 1), 0);
@@ -265,7 +265,7 @@ function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = ''
     const market = e.kind === 'markt';
     const long = e.end - e.start;
     // Dauerausstellungen tragen oft nur ein Datum; gezielt ausgewählte Feste dürfen das auch.
-    if (e.allDay && (!(market || e.only) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
+    if (e.allDay && (!(market || e.only || e.wholeDay) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
     if (!e.allDay && (long > 14 * HOUR || e.start < from)) continue;
     if (has(e.title, hide) || (NOT_FUN.test(e.title) && !has(e.title, show))) continue;
     if (!e.allDay && e.start >= at(day, e.until || until)) continue;
@@ -280,9 +280,10 @@ function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = ''
       else if (!s.known && slot.known) Object.assign(s, slot);
       for (const k of ['place', 'text', 'price', 'age']) if (!twin[k]) twin[k] = info(e, home)[k];
       if (e.first) twin.first = true;
+      if (!e.last) twin.last = false;
       continue;
     }
-    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, slots: [slot], ...info(e, home) });
+    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, last: !!e.last, slots: [slot], ...info(e, home) });
   }
   const busy = own.filter((x) => !x.whole);
   for (const e of out) {
@@ -303,7 +304,7 @@ const info = (e, home) => ({ place: placeOf(e.location, home), text: textOf(e.de
 
 /** Die besten `n` je Tag, Quellen mit `first` zuerst, höchstens ein Markt, solange genug anderes da ist; am zweiten Tag lieber etwas Neues. */
 function pick(list, n, before = []) {
-  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0);
+  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0) - (e.last ? 1 : 0);
   const sorted = list.map((e, i) => ({ e, i, s: score(e) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.e);
   const market = sorted.filter((e) => e.kind === 'markt');
   const kids = sorted.filter((e) => e.kind !== 'markt');
@@ -558,7 +559,7 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -1142,13 +1143,13 @@ class HaWeekendCard extends HTMLElement {
       const st = states[s.entity];
       if (s.entity.startsWith('calendar.')) {
         if (this._down.has(s.entity)) down.push(s.name || s.entity);
-        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
+        for (const e of this._byCal[s.entity] || []) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first, last: s.last, wholeDay: s.all_day });
       } else {
         const list = st && st.attributes && st.attributes.entries;
         if (!Array.isArray(list) || st.state === 'unavailable') down.push(s.name || s.entity);
         for (const x of list || []) {
           const e = normFeed(x, s);
-          if (e) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first });
+          if (e) out.push({ ...e, kind: s.kind, source: s.name || '', only: s.only, until: s.until, first: s.first, last: s.last, wholeDay: s.all_day });
         }
       }
     }

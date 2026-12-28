@@ -252,7 +252,7 @@ export function sameTitle(a, b) {
 
 /**
  * Veranstaltungen eines Tages: aussortieren, Doppelte zusammenfassen, mit den eigenen Terminen abgleichen.
- * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt }]
+ * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt, last?: nachrangig, wholeDay?: auch ganztägige }]
  */
 export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = '', until = 19 } = {}) {
   const from = at(day, 0), to = at(shift(day, 1), 0);
@@ -263,7 +263,7 @@ export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], ho
     const market = e.kind === 'markt';
     const long = e.end - e.start;
     // Dauerausstellungen tragen oft nur ein Datum; gezielt ausgewählte Feste dürfen das auch.
-    if (e.allDay && (!(market || e.only) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
+    if (e.allDay && (!(market || e.only || e.wholeDay) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
     if (!e.allDay && (long > 14 * HOUR || e.start < from)) continue;
     if (has(e.title, hide) || (NOT_FUN.test(e.title) && !has(e.title, show))) continue;
     if (!e.allDay && e.start >= at(day, e.until || until)) continue;
@@ -278,9 +278,10 @@ export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], ho
       else if (!s.known && slot.known) Object.assign(s, slot);
       for (const k of ['place', 'text', 'price', 'age']) if (!twin[k]) twin[k] = info(e, home)[k];
       if (e.first) twin.first = true;
+      if (!e.last) twin.last = false;
       continue;
     }
-    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, slots: [slot], ...info(e, home) });
+    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, last: !!e.last, slots: [slot], ...info(e, home) });
   }
   const busy = own.filter((x) => !x.whole);
   for (const e of out) {
@@ -301,7 +302,7 @@ const info = (e, home) => ({ place: placeOf(e.location, home), text: textOf(e.de
 
 /** Die besten `n` je Tag, Quellen mit `first` zuerst, höchstens ein Markt, solange genug anderes da ist; am zweiten Tag lieber etwas Neues. */
 export function pick(list, n, before = []) {
-  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0);
+  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0) - (e.last ? 1 : 0);
   const sorted = list.map((e, i) => ({ e, i, s: score(e) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.e);
   const market = sorted.filter((e) => e.kind === 'markt');
   const kids = sorted.filter((e) => e.kind !== 'markt');
