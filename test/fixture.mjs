@@ -27,7 +27,7 @@ export const STATES = {
 for (const id of Object.keys(CALENDARS)) STATES[id] = { state: 'off', attributes: { supported_features: id === 'calendar.familie' ? 1 : 0 } };
 export const TODO = ['Milch', 'Eier', 'Grillkohle', 'Brötchen'].map((summary) => ({ summary, status: 'needs_action' }));
 export const CONFIG = {
-  theme: 'auto', town: 'Musterstadt',
+  theme: 'auto', town: 'Musterstadt', route: true,
   family: [{ entity: 'calendar.familie', name: 'Familie' }, { entity: 'calendar.mia', name: 'Mia', color: '#6FA38C' }, { entity: 'calendar.leo', name: 'Leo', color: '#C98572' }],
   codes: { A: 'Anna' },
   events: [{ entity: 'calendar.kinder', name: 'Familienkalender' }, { entity: 'sensor.termine_stadt', name: 'Stadt Musterstadt' }, { entity: 'calendar.maerkte', name: 'Marktkalender', kind: 'markt' }],

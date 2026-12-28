@@ -252,7 +252,7 @@ export function sameTitle(a, b) {
 
 /**
  * Veranstaltungen eines Tages: aussortieren, Doppelte zusammenfassen, mit den eigenen Terminen abgleichen.
- * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt }]
+ * raw: [{ …Termin, kind: 'kinder'|'markt', source, only?: [Wörter], until?: Stunde, first?: bevorzugt, last?: nachrangig, wholeDay?: auch ganztägige }]
  */
 export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], home = '', until = 19 } = {}) {
   const from = at(day, 0), to = at(shift(day, 1), 0);
@@ -263,7 +263,7 @@ export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], ho
     const market = e.kind === 'markt';
     const long = e.end - e.start;
     // Dauerausstellungen tragen oft nur ein Datum; gezielt ausgewählte Feste dürfen das auch.
-    if (e.allDay && (!(market || e.only) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
+    if (e.allDay && (!(market || e.only || e.wholeDay) || long > (e.only ? 6 : 4) * 24 * HOUR)) continue;
     if (!e.allDay && (long > 14 * HOUR || e.start < from)) continue;
     if (has(e.title, hide) || (NOT_FUN.test(e.title) && !has(e.title, show))) continue;
     if (!e.allDay && e.start >= at(day, e.until || until)) continue;
@@ -278,9 +278,10 @@ export function eventsOf(raw, day, { now = 0, own = [], hide = [], show = [], ho
       else if (!s.known && slot.known) Object.assign(s, slot);
       for (const k of ['place', 'text', 'price', 'age']) if (!twin[k]) twin[k] = info(e, home)[k];
       if (e.first) twin.first = true;
+      if (!e.last) twin.last = false;
       continue;
     }
-    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, slots: [slot], ...info(e, home) });
+    out.push({ title: plain(e.title).replace(/\s*\(\d{1,2}\s*\+\)/, ''), kind: e.kind, source: e.source, first: !!e.first, last: !!e.last, slots: [slot], ...info(e, home) });
   }
   const busy = own.filter((x) => !x.whole);
   for (const e of out) {
@@ -301,7 +302,7 @@ const info = (e, home) => ({ place: placeOf(e.location, home), text: textOf(e.de
 
 /** Die besten `n` je Tag, Quellen mit `first` zuerst, höchstens ein Markt, solange genug anderes da ist; am zweiten Tag lieber etwas Neues. */
 export function pick(list, n, before = []) {
-  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0);
+  const score = (e) => (e.clash ? 0 : 4) + (before.some((b) => sameTitle(b.title, e.title)) ? 0 : 2) + (e.age ? 1 : 0) + (e.kind === 'markt' || e.best.allDay ? 0 : 0.5) + (e.first ? 1.5 : 0) - (e.last ? 1 : 0);
   const sorted = list.map((e, i) => ({ e, i, s: score(e) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.e);
   const market = sorted.filter((e) => e.kind === 'markt');
   const kids = sorted.filter((e) => e.kind !== 'markt');
@@ -391,6 +392,20 @@ export function driveOf(p, drive = {}) {
   return p && Number.isFinite(p.km) ? { min: Math.round(4 + p.km * 1.7), about: true } : null;
 }
 
+const ROAD = /^([AB])\s?(\d+)/;
+
+/** Antwort von Waze kurz gefasst: schnellste Strecke mit Kilometern und großen Straßen, dazu eine andere zur Wahl. */
+export function readRoutes(routes) {
+  const list = (Array.isArray(routes) ? routes : []).map((r) => {
+    const roads = [...new Set([].concat(r.street_names || []).map((x) => ROAD.exec(String(x))).filter(Boolean).map((m) => `${m[1]} ${m[2]}`))];
+    const via = roads.length ? roads.slice(0, 3) : [String(r.name || '').trim()].filter(Boolean);
+    return { min: Math.round(Number(r.duration)), km: Number(r.distance) > 0 ? Number(r.distance) : null, via: via.join(', ') };
+  }).filter((r) => r.min > 0).sort((a, b) => a.min - b.min);
+  if (!list.length) return null;
+  const other = list.find((r) => r.via && r.via !== list[0].via);
+  return { ...list[0], ...(other ? { other } : {}) };
+}
+
 /** Das Ausflugsziel, an dem eine Veranstaltung stattfindet, falls es in der eigenen Liste steht. */
 export const venue = (e, places) => (e.place && places.find((p) => sameTitle(p.name, e.place))) || null;
 
@@ -464,9 +479,11 @@ export function plans({ day, free, weather, events = [], places = [], venues = p
 
 const mercator = (lat, lon) => { const r = (lat * Math.PI) / 180; return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2]; };
 
-/** Ausschnitt um alle Punkte: Kacheln und Pins in Pixeln, Pins liegen mindestens `gap` auseinander. */
-export function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {}) {
-  const m = points.map((p) => mercator(p.lat, p.lon));
+/** Ausschnitt um alle Punkte und die Strecke `line` ([[lon, lat], …]): Kacheln, Pins und Linie in Pixeln, Pins liegen mindestens `gap` auseinander. */
+export function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13, line = [] } = {}) {
+  const at = points.map((p) => mercator(p.lat, p.lon));
+  const path = line.map(([lon, lat]) => mercator(lat, lon));
+  const m = at.concat(path);
   const [x0, x1] = [Math.min(...m.map((p) => p[0])), Math.max(...m.map((p) => p[0]))];
   const [y0, y1] = [Math.min(...m.map((p) => p[1])), Math.max(...m.map((p) => p[1]))];
   const size = Math.min((w - 2 * pad) / Math.max(x1 - x0, 1e-9), (h - 2 * pad) / Math.max(y1 - y0, 1e-9), 256 * 2 ** zoomMax);
@@ -477,7 +494,9 @@ export function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {})
   const tiles = [];
   const n = 2 ** z;
   for (let x = Math.floor(left / t); x * t < left + w; x += 1) for (let y = Math.floor(top / t); y * t < top + h; y += 1) if (y >= 0 && y < n) tiles.push({ z, x: ((x % n) + n) % n, y, left: x * t - left, top: y * t - top, size: t });
-  const pins = m.map((p) => ({ x: p[0] * size - left, y: p[1] * size - top }));
+  const xy = (p) => ({ x: p[0] * size - left, y: p[1] * size - top });
+  const edge = gap / 2 + 2.5;
+  const pins = at.map(xy);
   for (let round = 0; round < 40; round += 1) {
     let moved = false;
     for (let i = 0; i < pins.length; i += 1) for (let j = i + 1; j < pins.length; j += 1) {
@@ -489,10 +508,10 @@ export function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {})
       a.x -= ux * by; a.y -= uy * by; b.x += ux * by; b.y += uy * by;
       moved = true;
     }
-    for (const q of pins) { q.x = Math.min(w - 15, Math.max(15, q.x)); q.y = Math.min(h - 15, Math.max(15, q.y)); }
+    for (const q of pins) { q.x = Math.min(w - edge, Math.max(edge, q.x)); q.y = Math.min(h - edge, Math.max(edge, q.y)); }
     if (!moved) break;
   }
-  return { tiles, pins };
+  return { tiles, pins, line: (path.length ? path : at).map(xy) };
 }
 
 /* ---------- Praktisches ---------- */

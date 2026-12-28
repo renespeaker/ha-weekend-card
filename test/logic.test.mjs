@@ -83,6 +83,10 @@ test('Quelle mit Auswahlwörtern, eigener Uhrzeitgrenze und erfundenem Ende', ()
   const r = L.eventsOf(all, sat, { now });
   assert.deepEqual(r.map((x) => `${x.title}|${L.whenText(x)}`), ['Kirmes Lindenau|ganztägig', 'Karnevalszug|13:00 Uhr']);
   assert.equal(L.whenText(L.eventsOf([e('Basteln', 13, 14, { description: '• Termin: Sa, 2. Januar, 13:00 bis 14:00\n' })], sat, { now })[0]), '13:00 bis 14:00 Uhr');
+  assert.equal(L.eventsOf([e('Stadtfest', 0, 24, { allDay: true })], sat, { now }).length, 0);
+  assert.equal(L.eventsOf([e('Stadtfest', 0, 24, { allDay: true, wholeDay: true })], sat, { now }).length, 1);
+  const both = L.eventsOf([e('Pippi', 15, 16, { last: true }), e('Pippi', 15, 17)], sat, { now });
+  assert.deepEqual(both.map((x) => [x.last, x.slots.length]), [[false, 1]]);
   assert.equal(L.eventsOf([e('Baumleuchten', 19, 20)], sat, { now }).length, 0);
   assert.equal(L.eventsOf([e('Baumleuchten', 19, 20, { until: 20 })], sat, { now }).length, 1);
 });
@@ -93,6 +97,8 @@ test('Auswahl: höchstens ein Markt, Passendes zuerst', () => {
   assert.deepEqual(L.pick(l, 3).map((x) => x.title), ['M1', 'K2', 'K3']);
   assert.deepEqual(L.pick([...l, { ...e('K4', 6, 'kinder'), first: true }], 3).map((x) => x.title), ['M1', 'K2', 'K4']);
   assert.deepEqual(L.pick([...l, { ...e('K4', 6, 'kinder', 'x'), first: true }], 3).map((x) => x.title), ['M1', 'K2', 'K3']);
+  assert.deepEqual(L.pick([{ ...e('K0', 0, 'kinder'), last: true }, ...l], 3).map((x) => x.title), ['M1', 'K2', 'K3']);
+  assert.deepEqual(L.pick([{ ...e('K0', 0, 'kinder'), last: true }, ...l.slice(0, 4)], 3).map((x) => x.title), ['K0', 'M1', 'K2']);
   assert.deepEqual(L.pick(l.slice(0, 2), 3).map((x) => x.title), ['M1', 'M2']);
 });
 
@@ -198,4 +204,23 @@ test('Kleine Karte: alle Pins im Bild und auseinander, Kacheln decken die Fläch
   assert.ok(Math.min(...v.tiles.map((t) => t.left)) <= 0 && Math.max(...v.tiles.map((t) => t.left + t.size)) >= 260);
   assert.ok(v.tiles.length <= 12);
   assert.equal(L.mapView(pts.slice(0, 1), 260, 296).tiles[0].z, 13);
+});
+
+test('Strecken von Waze: schnellste zuerst, große Straßen, eine andere zur Wahl', () => {
+  const r = L.readRoutes([
+    { duration: 24.4, distance: 19.2, name: 'B9', street_names: ['Hauptstr.', 'B9', 'B9 - Uferstr.'] },
+    { duration: 20.6, distance: 23.5, name: 'A59', street_names: ['A59', 'A 562', 'A59'] },
+  ]);
+  assert.deepEqual(r, { min: 21, km: 23.5, via: 'A 59, A 562', other: { min: 24, km: 19.2, via: 'B 9' } });
+  assert.deepEqual(L.readRoutes([{ duration: 5, name: 'Dorfstraße' }]), { min: 5, km: null, via: 'Dorfstraße' });
+  assert.equal(L.readRoutes([]), null);
+  assert.equal(L.readRoutes(undefined), null);
+});
+
+test('Große Karte: die Strecke bleibt ganz im Bild und trifft Start und Ziel', () => {
+  const v = L.mapView([{ lat: 51, lon: 10 }, { lat: 51.05, lon: 10.08 }], 800, 896, { pad: 70, gap: 50, zoomMax: 15, line: [[10, 51], [10.2, 51.02], [10.08, 51.05]] });
+  assert.equal(v.line.length, 3);
+  for (const q of v.line) assert.ok(q.x >= 69 && q.x <= 731 && q.y >= 69 && q.y <= 827);
+  assert.ok(Math.hypot(v.line[0].x - v.pins[0].x, v.line[0].y - v.pins[0].y) < 1);
+  assert.ok(Math.hypot(v.line[2].x - v.pins[1].x, v.line[2].y - v.pins[1].y) < 1);
 });

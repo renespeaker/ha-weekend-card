@@ -18,11 +18,13 @@ cards:
       - { entity: calendar.kinder, name: Familienkalender }
       - { entity: sensor.termine_stadt, name: Stadt Musterstadt }
       - { entity: sensor.termine_nachbarstadt, name: Nachbarstadt, category: "Kinder|Famil" }
-      - { entity: calendar.vereine, name: Rund um Musterstadt, until: 20, first: true }
+      - { entity: calendar.vereine, name: Rund um Musterstadt, until: 20, first: true, all_day: true }
+      - { entity: calendar.grossstadt, name: Großstadt, last: true }
       - { entity: calendar.feste, name: Festkalender, only: [Karnevalszug, Kirmes, Kinder, Familienfest, Stadtfest] }
       - { entity: calendar.maerkte, name: Marktkalender, kind: markt }
     shopping: todo.einkauf
     fuel: e10
+    route: true   # Fahrtroute als Linie in der großen Karte; schickt den gerundeten Standort an routing.openstreetmap.de
     waste: calendar.abfall
     open_sundays:
       - { date: "2027-03-21", place: Innenstadt, hours: 13 bis 18 }
