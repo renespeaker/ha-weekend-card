@@ -394,6 +394,20 @@ function driveOf(p, drive = {}) {
   return p && Number.isFinite(p.km) ? { min: Math.round(4 + p.km * 1.7), about: true } : null;
 }
 
+const ROAD = /^([AB])\s?(\d+)/;
+
+/** Antwort von Waze kurz gefasst: schnellste Strecke mit Kilometern und großen Straßen, dazu eine andere zur Wahl. */
+function readRoutes(routes) {
+  const list = (Array.isArray(routes) ? routes : []).map((r) => {
+    const roads = [...new Set([].concat(r.street_names || []).map((x) => ROAD.exec(String(x))).filter(Boolean).map((m) => `${m[1]} ${m[2]}`))];
+    const via = roads.length ? roads.slice(0, 3) : [String(r.name || '').trim()].filter(Boolean);
+    return { min: Math.round(Number(r.duration)), km: Number(r.distance) > 0 ? Number(r.distance) : null, via: via.join(', ') };
+  }).filter((r) => r.min > 0).sort((a, b) => a.min - b.min);
+  if (!list.length) return null;
+  const other = list.find((r) => r.via && r.via !== list[0].via);
+  return { ...list[0], ...(other ? { other } : {}) };
+}
+
 /** Das Ausflugsziel, an dem eine Veranstaltung stattfindet, falls es in der eigenen Liste steht. */
 const venue = (e, places) => (e.place && places.find((p) => sameTitle(p.name, e.place))) || null;
 
@@ -467,9 +481,11 @@ function plans({ day, free, weather, events = [], places = [], venues = places, 
 
 const mercator = (lat, lon) => { const r = (lat * Math.PI) / 180; return [(lon + 180) / 360, (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2]; };
 
-/** Ausschnitt um alle Punkte: Kacheln und Pins in Pixeln, Pins liegen mindestens `gap` auseinander. */
-function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {}) {
-  const m = points.map((p) => mercator(p.lat, p.lon));
+/** Ausschnitt um alle Punkte und die Strecke `line` ([[lon, lat], …]): Kacheln, Pins und Linie in Pixeln, Pins liegen mindestens `gap` auseinander. */
+function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13, line = [] } = {}) {
+  const at = points.map((p) => mercator(p.lat, p.lon));
+  const path = line.map(([lon, lat]) => mercator(lat, lon));
+  const m = at.concat(path);
   const [x0, x1] = [Math.min(...m.map((p) => p[0])), Math.max(...m.map((p) => p[0]))];
   const [y0, y1] = [Math.min(...m.map((p) => p[1])), Math.max(...m.map((p) => p[1]))];
   const size = Math.min((w - 2 * pad) / Math.max(x1 - x0, 1e-9), (h - 2 * pad) / Math.max(y1 - y0, 1e-9), 256 * 2 ** zoomMax);
@@ -480,7 +496,9 @@ function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {}) {
   const tiles = [];
   const n = 2 ** z;
   for (let x = Math.floor(left / t); x * t < left + w; x += 1) for (let y = Math.floor(top / t); y * t < top + h; y += 1) if (y >= 0 && y < n) tiles.push({ z, x: ((x % n) + n) % n, y, left: x * t - left, top: y * t - top, size: t });
-  const pins = m.map((p) => ({ x: p[0] * size - left, y: p[1] * size - top }));
+  const xy = (p) => ({ x: p[0] * size - left, y: p[1] * size - top });
+  const edge = gap / 2 + 2.5;
+  const pins = at.map(xy);
   for (let round = 0; round < 40; round += 1) {
     let moved = false;
     for (let i = 0; i < pins.length; i += 1) for (let j = i + 1; j < pins.length; j += 1) {
@@ -492,10 +510,10 @@ function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13 } = {}) {
       a.x -= ux * by; a.y -= uy * by; b.x += ux * by; b.y += uy * by;
       moved = true;
     }
-    for (const q of pins) { q.x = Math.min(w - 15, Math.max(15, q.x)); q.y = Math.min(h - 15, Math.max(15, q.y)); }
+    for (const q of pins) { q.x = Math.min(w - edge, Math.max(edge, q.x)); q.y = Math.min(h - edge, Math.max(edge, q.y)); }
     if (!moved) break;
   }
-  return { tiles, pins };
+  return { tiles, pins, line: (path.length ? path : at).map(xy) };
 }
 
 /* ---------- Praktisches ---------- */
@@ -559,7 +577,7 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.4.1';
+const VERSION = '0.5.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -576,6 +594,8 @@ const H1 = 20;
 const MAP_W = 260;
 const MAP_H = 296;
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ROUTER = 'https://routing.openstreetmap.de/routed-car/route/v1/driving'; // Streckendienst des FOSSGIS e.V.
+const BIG_W = 800, BIG_H = 896;
 const CREATE_EVENT = 1; // CalendarEntityFeature in Home Assistant
 const KEEP = 15 * 60000; // so lange zeigt die Karte Eingeplantes selbst, falls der Kalender nachhängt
 
@@ -590,6 +610,8 @@ const P = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  big: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+  home: '<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
   tiere: '<path d="M12 21c-2.500 0-3.500-2-3.500-4.500S9.500 12 12 12s3.500 2 3.500 4.500S14.500 21 12 21zM10 12C7 11 5 8 5.500 3.500M14 12c3-1 5-4 4.500-8.500M6 8 3 6.500M18 8l3-1.500"/>',
   spielplatz: '<path d="M4 21V8l5-4v17M9 7h5l6 13M4 12h5M4 16h5"/>',
   natur: '<path d="M2 20 9 7l4.500 8 2.500-4 6 9z"/>',
@@ -695,6 +717,22 @@ h3 em{float:right;font-style:normal;font-weight:600;font-size:13px;letter-spacin
 .pin{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;line-height:1;background:var(--card);border:2px solid var(--text);color:var(--text)}
 .pin.on{background:var(--text);color:var(--card)}
 .map .pin{position:absolute;margin:-13px}
+.map svg.way{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.map .zoom{position:absolute;right:6px;top:6px;width:36px;height:36px;border-radius:9px;background:var(--card);border:1px solid var(--border);display:grid;place-items:center}.map .zoom svg{width:20px;height:20px}
+button.map{display:block;width:100%}
+.sheet.wide{width:1216px;height:960px;max-height:none;padding:32px;display:grid;grid-template-columns:${BIG_W}px minmax(0,1fr);gap:28px}
+.wide .map{width:${BIG_W}px;height:${BIG_H}px}.wide .map i{font-size:13px;left:8px;bottom:8px;padding:3px 8px}
+.wide .pin{width:44px;height:44px;font-size:20px}.wide .map .pin{margin:-22px;box-shadow:0 0 0 3px var(--card)}.wide .pin svg{width:26px;height:26px}
+.wide .side{display:flex;flex-direction:column;min-height:0;min-width:0}
+.wide h2{font-size:28px;overflow-wrap:break-word;hyphens:auto}
+.wide .side h4{font-size:18px;margin:22px 0 4px}
+.wide .row{height:76px;grid-template-columns:44px minmax(0,1fr) auto;border-top:1px solid var(--line)}.wide .row .n{font-size:17px}.wide .row .p{font-size:14px}.wide .row .m{font-size:20px}
+.wide .all{align-self:flex-start;height:48px;padding:0 18px 0 10px;border:1px solid var(--border);border-radius:10px;font-weight:600;font-size:16px;display:flex;align-items:center;gap:6px;margin-bottom:22px;flex:none}
+.wide .big{font-size:40px;font-weight:700;line-height:1.1;margin-top:24px}.wide .big small{font-size:20px;font-weight:600;margin-left:6px}
+.wide .where{margin-top:6px}.wide .via{font-size:18px;font-weight:600;margin-top:8px;line-height:1.35}
+.wide .sub{font-size:16px;color:var(--muted);margin-top:6px;line-height:1.4}
+.wide hr{border:0;border-top:1px solid var(--line);margin:22px 0 0;width:100%}
+.sheet.wide .f{margin-top:auto;padding-top:16px}
 .mapped .grp{border:0;padding:0;margin-top:12px}.mapped .gh{height:38px;margin:0}
 .row{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;height:48px;width:100%;flex:none}
 .row .n{font-weight:600;font-size:15px;line-height:1.25;display:block}.row .p{font-size:13px;color:var(--muted);line-height:1.25}
@@ -748,6 +786,8 @@ class HaWeekendCard extends HTMLElement {
     });
     this._places = readPlaces(c.places);
     if (c.plan_calendar && !/^calendar\./.test(c.plan_calendar)) throw new Error('ha-weekend-card: "plan_calendar" ist ein Kalender (calendar.…) oder false');
+    if (c.route && c.route !== true && !/^https:\/\//.test(c.route)) throw new Error('ha-weekend-card: "route" ist true, false oder die Adresse eines OSRM-Dienstes (https://…)');
+    this._ways = {};
     this._wasteCals = [].concat(c.waste || []);
     this._sundays = [].concat(c.open_sundays || []);
     const every = Number(c.refresh);
@@ -1013,16 +1053,16 @@ class HaWeekendCard extends HTMLElement {
     const h = this._hass;
     if (this._config.travel !== 'waze' || this._driving || !home || !h || !h.callWS || now < (this._drivePause || 0)) return;
     if (!(h.services && h.services.waze_travel_time && h.services.waze_travel_time.get_travel_times)) return;
-    const next = () => this._want.find((p) => Number.isFinite(p.lat) && !(this._drive[p.name] && this._now().getTime() - this._drive[p.name].t < DRIVE_FOR));
+    const next = () => this._want.find((p) => Number.isFinite(p.lat) && !(this._drive[p.name] && this._drive[p.name].via !== undefined && this._now().getTime() - this._drive[p.name].t < DRIVE_FOR));
     if (!next()) return;
     this._driving = true;
     await sleep(700); // beim schnellen Blättern nicht jede Seite abfragen
     for (let p = next(); p; p = next()) {
       try {
         const r = await h.callWS({ type: 'call_service', domain: 'waze_travel_time', service: 'get_travel_times', service_data: { origin: `${home.lat},${home.lon}`, destination: `${p.lat},${p.lon}`, region: this._config.region }, return_response: true });
-        const min = Math.min(...((r && r.response && r.response.routes) || []).map((x) => Number(x.duration)).filter((x) => x > 0));
-        if (!Number.isFinite(min)) throw new Error('keine Strecke');
-        this._drive[p.name] = { min: Math.round(min), t: this._now().getTime() };
+        const way = readRoutes(r && r.response && r.response.routes);
+        if (!way) throw new Error('keine Strecke');
+        this._drive[p.name] = { ...way, t: this._now().getTime() };
         this._save();
         this._queue();
         await sleep(1500);
@@ -1033,6 +1073,27 @@ class HaWeekendCard extends HTMLElement {
       }
     }
     this._driving = false;
+  }
+
+  /** Verlauf der Straße zum gewählten Ziel, nur mit `route`; der Start ist auf etwa 100 m gerundet. */
+  async _way(p) {
+    const home = this._home();
+    if (!this._config.route || !home || this._ways[p.name]) return;
+    const ways = this._ways;
+    ways[p.name] = { line: null };
+    try {
+      const url = this._config.route === true ? ROUTER : String(this._config.route).replace(/\/$/, '');
+      const r = await fetch(`${url}/${home.lon.toFixed(3)},${home.lat.toFixed(3)};${p.lon},${p.lat}?overview=full&geometries=geojson`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const line = j && j.routes && j.routes[0] && j.routes[0].geometry && j.routes[0].geometry.coordinates;
+      if (!Array.isArray(line) || line.length < 2) throw new Error('keine Strecke');
+      ways[p.name].line = line;
+      this._queue();
+    } catch (e) {
+      console.warn('ha-weekend-card: Streckenverlauf nicht verfügbar', p.name, e);
+      setTimeout(() => { delete ways[p.name]; }, 60000); // danach beim nächsten Antippen noch einmal versuchen
+    }
   }
 
   /* ---------- Bedienung ---------- */
@@ -1062,12 +1123,25 @@ class HaWeekendCard extends HTMLElement {
       this._queue();
       return;
     }
+    const sel = path.find((n) => n.dataset && n.dataset.sel !== undefined);
+    if (sel && this._open && this._open.type === 'map') {
+      this._pick(this._open, sel.dataset.sel);
+      return;
+    }
+    if (path.some((n) => n.dataset && n.dataset.big !== undefined)) {
+      this._show({ type: 'map', list: this._spots });
+      return;
+    }
     if (path.some((n) => n.id === 'enter')) {
       this._enter();
       return;
     }
     const b = path.find((n) => n.dataset && n.dataset.i !== undefined);
-    if (b) this._show(this._items[Number(b.dataset.i)] || null);
+    if (b) {
+      const item = this._items[Number(b.dataset.i)] || null;
+      this._show(item);
+      if (item && item.type === 'map') this._pick(item, item.sel);
+    }
     else if (this._open && (path.some((n) => n.id === 'close') || !path.some((n) => n.id === 'sheet'))) this._show(null);
   }
 
@@ -1128,6 +1202,15 @@ class HaWeekendCard extends HTMLElement {
     if (!item && !this._open) return;
     this._open = item;
     this._until = this._now().getTime() + CLOSE_AFTER;
+    this._queue();
+  }
+
+  /** In der großen Karte ein Ziel wählen, leer zeigt wieder alle. */
+  _pick(o, name) {
+    o.sel = name || '';
+    this._until = this._now().getTime() + CLOSE_AFTER;
+    const p = o.list.find((x) => x.name === o.sel);
+    if (p) this._way(p);
     this._queue();
   }
 
@@ -1219,27 +1302,72 @@ class HaWeekendCard extends HTMLElement {
   }
 
   /** Dasselbe als Zeile unter der kleinen Karte, mit der Nummer des Pins. */
-  _row(p) {
+  _row(p, big) {
     const d = driveOf(p, this._drive);
     const sub = [p.town, p.age ? `ab ${p.age}` : ''].filter(Boolean).join(', ');
     const m = d && !d.about ? `${d.min}<small>Min.</small>` : p.km !== null ? `${p.km < 10 ? p.km.toFixed(1).replace('.', ',') : Math.round(p.km)}<small>km</small>` : '';
-    return `<button class="row" ${this._tap({ type: 'place', p })}><span class="pin${p.on ? ' on' : ''}">${p.no}</span><span style="min-width:0"><span class="n cut">${esc(p.name)}</span><span class="p cut" style="display:block">${esc(sub)}</span></span><span class="m">${m}</span></button>`;
+    return `<button class="row" ${big ? `data-sel="${esc(p.name)}"` : this._tap(Number.isFinite(p.lat) && Number.isFinite(p.lon) ? { type: 'map', list: this._spots, sel: p.name } : { type: 'place', p })}><span class="pin${p.on ? ' on' : ''}">${p.no}</span><span style="min-width:0"><span class="n cut">${esc(p.name)}</span><span class="p cut" style="display:block">${esc(sub)}</span></span><span class="m">${m}</span></button>`;
   }
 
-  /** Die Karte bleibt beim Neuzeichnen als Element erhalten, damit sie nicht jede Minute flackert. */
-  _map(list) {
-    const key = JSON.stringify([this._config.tiles, list.map((p) => [p.no, p.on, p.lat, p.lon])]);
-    if (key !== this._mapKey) {
-      this._mapKey = key;
-      const v = mapView(list, MAP_W, MAP_H);
-      const el = document.createElement('div');
-      el.className = 'map';
-      // Home Assistant unterdrückt den Referer, die Kachel-Server von OpenStreetMap verlangen ihn.
-      el.innerHTML = `${v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('')}${v.pins.map((q, i) => `<span class="pin${list[i].on ? ' on' : ''}" style="left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px">${list[i].no}</span>`).join('')}<i>© OpenStreetMap</i>`;
-      el.querySelectorAll('img').forEach((x) => { x.onerror = () => { x.style.visibility = 'hidden'; }; });
-      this._mapEl = el;
+  /** Karten bleiben beim Neuzeichnen als Element erhalten, damit sie nicht jede Minute flackern. */
+  _map(slot, list, w, h, opt = {}) {
+    const key = JSON.stringify([this._config.tiles, opt.dash, opt.line && opt.line.length, opt.fixed, list.map((p) => [p.no, p.on, p.lat, p.lon])]);
+    this._maps = this._maps || {};
+    const old = this._maps[slot];
+    if (old && old.key === key) return old.el;
+    const v = mapView(list, w, h, opt);
+    const small = slot === 'small';
+    const el = document.createElement(small ? 'button' : 'div');
+    el.className = 'map';
+    if (small) {
+      el.dataset.big = '';
+      el.setAttribute('aria-label', 'Karte groß zeigen');
     }
-    return this._mapEl;
+    const line = opt.line || opt.dash ? v.line.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ') : '';
+    const way = !line ? '' : opt.line
+      ? `<svg class="way" aria-hidden="true"><polyline points="${line}" stroke="var(--card)" stroke-width="11"/><polyline points="${line}" stroke="var(--text)" stroke-width="5"/></svg>`
+      : `<svg class="way" aria-hidden="true"><polyline points="${line}" stroke="var(--text)" stroke-width="4" stroke-dasharray="1 11"/></svg>`;
+    const pin = (p, q) => {
+      const at = `style="left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px"`;
+      if (p.home) return `<span class="pin" ${at} role="img" aria-label="Zuhause">${ic('home')}</span>`;
+      return small || opt.fixed ? `<span class="pin${p.on || opt.fixed ? ' on' : ''}" ${at}>${p.no}</span>` : `<button class="pin${p.on ? ' on' : ''}" ${at} data-sel="${esc(p.name)}" aria-label="${esc(p.name)}">${p.no}</button>`;
+    };
+    // Home Assistant unterdrückt den Referer, die Kachel-Server von OpenStreetMap verlangen ihn.
+    el.innerHTML = `${v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('')}${way}${v.pins.map((q, i) => pin(list[i], q)).join('')}<i>© OpenStreetMap${opt.line && this._config.route === true ? ', Strecke: OSRM, FOSSGIS' : ''}</i>${small ? `<span class="zoom">${ic('big')}</span>` : ''}`;
+    el.querySelectorAll('img').forEach((x) => { x.onerror = () => { x.style.visibility = 'hidden'; }; });
+    this._maps[slot] = { key, el };
+    return el;
+  }
+
+  /** Große Karte im Fenster: alle Ideen oder der Weg zum gewählten Ziel. */
+  _bigMap() {
+    const o = this._open;
+    const home = this._home();
+    const start = home ? [{ home: true, lat: home.lat, lon: home.lon }] : [];
+    const p = o.list.find((x) => x.name === o.sel);
+    const look = { pad: 70, gap: 50, zoomMax: 15 };
+    if (!p) return this._map('big', [...start, ...o.list], BIG_W, BIG_H, look);
+    const line = (this._ways[p.name] || {}).line;
+    return this._map('big', [...start, p], BIG_W, BIG_H, { ...look, fixed: true, ...(line ? { line } : { dash: !!home }) });
+  }
+
+  _mapSheet(o) {
+    const p = o.list.find((x) => x.name === o.sel);
+    let side;
+    if (p) {
+      const d = this._drive[p.name];
+      const km = (x) => `${x < 10 ? x.toFixed(1).replace('.', ',') : Math.round(x)} km`;
+      const w = p.when.weather;
+      const drawn = (this._ways[p.name] || {}).line;
+      const drive = d
+        ? `<div class="big">${d.min}<small>Minuten Fahrt</small></div>${d.km ? `<div class="sub">${km(d.km)} mit dem Auto</div>` : ''}${d.via ? `<div class="via">über ${esc(d.via)}</div>` : ''}${d.other ? `<div class="sub">oder ${d.other.min} Minuten über ${esc(d.other.via)}</div>` : ''}`
+        : p.km !== null ? `<div class="big">${km(p.km)}<small>Luftlinie</small></div>` : '';
+      const hint = drawn ? 'Die Linie zeigt die übliche Strecke, ohne Stau.' : p.km !== null ? 'Die gepunktete Linie zeigt nur die Richtung.' : '';
+      side = `<button class="all" data-sel="">${ic('back')}Alle Ziele</button><h2>${esc(p.name)}</h2><div class="where">${esc([p.town, p.age ? `ab ${p.age} Jahren` : ''].filter(Boolean).join(', '))}</div>${drive}${hint ? `<div class="sub">${hint}</div>` : ''}<hr>${p.note ? `<p>${esc(p.note)}</p>` : ''}${w ? `<div class="via" style="margin-top:16px">${p.when.name}: ${w.max}°, ${esc(w.text)}</div>` : ''}<div class="sub">Öffnungszeiten bitte vorher prüfen, die kennt die Karte nicht.</div>`;
+    } else {
+      side = `<h2>Ausflugsideen</h2>${NAMES.map((n) => [n, o.list.filter((x) => x.when.name === n)]).filter((x) => x[1].length).map(([n, l]) => `<h4>${n}</h4>${l.map((x) => this._row(x, true)).join('')}`).join('')}`;
+    }
+    return `<div class="veil"><div class="sheet wide" id="sheet" role="dialog" aria-modal="true" aria-label="${esc(p ? p.name : 'Ausflugsideen')}"><div id="bigmap"></div><div class="side">${side}<div class="f"><button class="x" id="close" style="margin-left:auto">${ic('close')}Schließen</button></div></div></div></div>`;
   }
 
   _sheet() {
@@ -1247,6 +1375,7 @@ class HaWeekendCard extends HTMLElement {
     // Eingetragen wird genau, was im Fenster steht, auch wenn sich der Vorschlag dahinter inzwischen ändert.
     if (o && o.type === 'plan' && !o.plan) o.plan = this._plans[o.key];
     if (!o || (o.type === 'plan' && !o.plan)) return '';
+    if (o.type === 'map') return this._mapSheet(o);
     let more = '';
     let body = '';
     let foot = '';
@@ -1351,9 +1480,11 @@ class HaWeekendCard extends HTMLElement {
     const picked = days.flatMap((x) => x.ideas);
     days.forEach((x, i) => x.ideas.forEach((p) => {
       p.no = days.slice(0, i).reduce((n, o) => n + o.ideas.length, 0) + x.ideas.indexOf(p) + 1;
+      p.when = { name: x.name, weather: x.past ? null : x.weather };
       p.on = !!x.plan && x.plan.some((s) => s.name === p.name || (s.kind === 'event' && venue(s.item, [p])));
     }));
     const dots = c.map === false ? [] : picked.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon));
+    this._spots = dots;
 
     const says = advice(days[0].past ? null : days[0].weather, days[1].weather);
     // Ohne die eigenen Kalender stimmt auch „freie Zeit“ nicht, deshalb zählen sie hier mit.
@@ -1390,11 +1521,14 @@ ${this._sources.length ? `<button class="again${this._busy ? ' on' : ''}" id="ag
 <section class="c${dots.length ? ' mapped' : ''}"><h3 style="margin-bottom:12px">Ideen zum Wetter<em>${timed ? 'Fahrzeit' : ''}</em></h3>${dots.length ? '<div id="map"></div>' : ''}${wohin}</section>
 ${this._foot(week, now)}${this._sheet()}`;
     if (this._ready && this._wxTried) this._drives([...new Map([...picked, ...days.flatMap((x) => [...(x.plan || []).filter((s) => s.kind === 'place').map((s) => s.item), ...x.pick.map((e) => venue(e, near)).filter(Boolean)])].map((p) => [p.name, p])).values()]);
-    const mapEl = dots.length ? this._map(dots) : null;
-    if (html === this._html) return;
+    const mapEl = dots.length ? this._map('small', dots, MAP_W, MAP_H) : null;
+    const bigEl = this._open && this._open.type === 'map' ? this._bigMap() : null;
+    if (html === this._html && bigEl === this._bigEl) return;
     this._html = html;
+    this._bigEl = bigEl;
     this._stage.innerHTML = html;
     if (mapEl) this._root.getElementById('map').replaceWith(mapEl);
+    if (bigEl) this._root.getElementById('bigmap').replaceWith(bigEl);
     this._fit();
     if (this._open && this._focused !== this._open) this._root.getElementById('close').focus({ preventScroll: true });
     this._focused = this._open;

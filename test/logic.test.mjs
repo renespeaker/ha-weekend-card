@@ -205,3 +205,22 @@ test('Kleine Karte: alle Pins im Bild und auseinander, Kacheln decken die Fläch
   assert.ok(v.tiles.length <= 12);
   assert.equal(L.mapView(pts.slice(0, 1), 260, 296).tiles[0].z, 13);
 });
+
+test('Strecken von Waze: schnellste zuerst, große Straßen, eine andere zur Wahl', () => {
+  const r = L.readRoutes([
+    { duration: 24.4, distance: 19.2, name: 'B9', street_names: ['Hauptstr.', 'B9', 'B9 - Uferstr.'] },
+    { duration: 20.6, distance: 23.5, name: 'A59', street_names: ['A59', 'A 562', 'A59'] },
+  ]);
+  assert.deepEqual(r, { min: 21, km: 23.5, via: 'A 59, A 562', other: { min: 24, km: 19.2, via: 'B 9' } });
+  assert.deepEqual(L.readRoutes([{ duration: 5, name: 'Dorfstraße' }]), { min: 5, km: null, via: 'Dorfstraße' });
+  assert.equal(L.readRoutes([]), null);
+  assert.equal(L.readRoutes(undefined), null);
+});
+
+test('Große Karte: die Strecke bleibt ganz im Bild und trifft Start und Ziel', () => {
+  const v = L.mapView([{ lat: 51, lon: 10 }, { lat: 51.05, lon: 10.08 }], 800, 896, { pad: 70, gap: 50, zoomMax: 15, line: [[10, 51], [10.2, 51.02], [10.08, 51.05]] });
+  assert.equal(v.line.length, 3);
+  for (const q of v.line) assert.ok(q.x >= 69 && q.x <= 731 && q.y >= 69 && q.y <= 827);
+  assert.ok(Math.hypot(v.line[0].x - v.pins[0].x, v.line[0].y - v.pins[0].y) < 1);
+  assert.ok(Math.hypot(v.line[2].x - v.pins[1].x, v.line[2].y - v.pins[1].y) < 1);
+});
