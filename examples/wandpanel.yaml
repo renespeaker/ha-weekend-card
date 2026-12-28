@@ -25,10 +25,12 @@ cards:
     shopping: todo.einkauf
     fuel: e10
     route: true   # Fahrtroute als Linie in der großen Karte; schickt den gerundeten Standort an routing.openstreetmap.de
+    bike: 8       # Ziele bis 8 km Luftlinie zeigen auch die Radstrecke
     waste: calendar.abfall
     open_sundays:
       - { date: "2027-03-21", place: Innenstadt, hours: 13 bis 18 }
     places:
+      - { name: "Rund um den See", town: Seedorf, where: draußen, icon: wandern, length: 4.3, heights: [180, 215], track: 'wwnvH_lm|@wHaDaJk@mIfB{F`G}BfKGjNdAxOpAtO`@fNa@~KqAtIeAxGFzF|BvFzFdGlItG`JtGvHpFrF`DvDj@jDgBlEaGhGgKxHkNpHyO~EuOrAgNsA_L_FuIqHyGyH{FiGwFmEeGkDuGwDuGsFqF' }
       - { name: Wildgehege, town: Lindenau, at: [51.05, 10.08], where: draußen, icon: tiere }
       - { name: Burgruine, town: Bergdorf, at: [51.09, 9.9], where: draußen, icon: burg, age: 4, season: "4-10" }
       - { name: Hallenbad, town: Musterstadt, at: [51.02, 9.98], where: drinnen, icon: schwimmen }

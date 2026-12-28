@@ -224,3 +224,23 @@ test('Große Karte: die Strecke bleibt ganz im Bild und trifft Start und Ziel', 
   assert.ok(Math.hypot(v.line[0].x - v.pins[0].x, v.line[0].y - v.pins[0].y) < 1);
   assert.ok(Math.hypot(v.line[2].x - v.pins[1].x, v.line[2].y - v.pins[1].y) < 1);
 });
+
+test('Touren: Verlauf lesen, Länge und Runde erkennen, Dauer in Worten', () => {
+  assert.deepEqual(L.readTrack('_p~iF~ps|U_ulLnnqC_mqNvxq`@'), [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]]);
+  assert.equal(L.readTrack('abc'), null);
+  assert.equal(L.readTrack('ä!'), null);
+  const [open, given] = L.readPlaces([{ name: 'Weg', track: '_p~iF~ps|U_ulLnnqC' }, { name: 'Runde', track: '_p~iF~ps|U_ulLnnqC~tlLonqC', length: 5.8, heights: [87, 184], at: [51, 10] }]);
+  assert.ok(open.length > 240 && open.length < 260 && !open.round);
+  assert.deepEqual([open.lat, open.lon], [38.5, -120.2]);
+  assert.ok(given.round && given.length === 5.8 && given.lat === 51);
+  assert.throws(() => L.readPlaces([{ name: 'X', track: 'abc' }]), /track/);
+  assert.equal(L.readPlaces([{ name: 'Zoo', at: [51, 10] }])[0].track, null);
+  assert.deepEqual([[5.8, 3], [2.4, 3], [3, 3], [4.5, 3], [5.3, 10], [0.2, 10]].map((x) => L.pace(...x)), ['etwa 2 Stunden', 'etwa 50 Minuten', 'etwa 1 Stunde', 'etwa 1½ Stunden', 'etwa 30 Minuten', 'etwa 5 Minuten']);
+});
+
+test('Große Karte: Fahrrad nur für nahe Ziele, die Runde zuerst', () => {
+  assert.deepEqual(L.modes({ track: [[1, 1], [2, 2]], km: 5 }, { home: true, bike: 8 }), ['walk', 'car', 'bike']);
+  assert.deepEqual(L.modes({ track: null, km: 9 }, { home: true, bike: 8 }), ['car']);
+  assert.deepEqual(L.modes({ track: null, km: 3 }, { home: true, bike: 0 }), ['car']);
+  assert.deepEqual(L.modes({ track: null, km: null }, { home: false, bike: 8 }), []);
+});

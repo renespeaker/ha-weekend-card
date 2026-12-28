@@ -330,16 +330,54 @@ export function distanceKm(a, b) {
 
 const WO = { drinnen: 'in', 'draußen': 'out', draussen: 'out', beides: 'both' };
 
+/** Verlauf einer Tour aus der Kurzschreibweise von Google (Encoded Polyline, 5 Stellen) als [[lon, lat], …]. */
+export function readTrack(text) {
+  const out = [];
+  let i = 0, lat = 0, lon = 0;
+  const next = () => {
+    let v = 0, shiftBy = 0, b;
+    do {
+      b = text.charCodeAt(i) - 63;
+      i += 1;
+      if (!(b >= 0 && b < 64)) return NaN;
+      v |= (b & 31) << shiftBy;
+      shiftBy += 5;
+    } while (b >= 32);
+    return v & 1 ? ~(v >> 1) : v >> 1;
+  };
+  while (i < text.length) {
+    lat += next();
+    lon += next();
+    out.push([lon / 1e5, lat / 1e5]);
+  }
+  return out.length > 1 && out.every(([x, y]) => Math.abs(x) <= 180 && Math.abs(y) <= 90) ? out : null;
+}
+
+/** Dauer in Worten für ein Tempo in km/h, bewusst grob. */
+export function pace(km, speed) {
+  const min = (km / speed) * 60;
+  if (min < 55) return `etwa ${Math.max(5, Math.round(min / 5) * 5)} Minuten`;
+  const half = Math.round(min / 30);
+  return half === 2 ? 'etwa 1 Stunde' : `etwa ${Math.floor(half / 2)}${half % 2 ? '½' : ''} Stunden`;
+}
+
+/** Was die große Karte zu einem Ziel zeigen kann: die Runde zu Fuß, die Fahrt mit dem Auto, die Radstrecke. */
+export const modes = (p, { home, bike }) => [p.track && 'walk', home && 'car', home && bike && p.km !== null && p.km <= bike && 'bike'].filter(Boolean);
+
 /** Ausflugsziele aus der Konfiguration prüfen. `at` = [Breite, Länge], `season` = "3-11" (Monate). */
 export function readPlaces(list) {
   return (Array.isArray(list) ? list : []).map((p, i) => {
     if (!p || !p.name) throw new Error(`ha-weekend-card: places, Eintrag ${i + 1}: "name" fehlt`);
     const where = WO[String(p.where || 'beides').toLowerCase()];
     if (!where) throw new Error(`ha-weekend-card: places, „${p.name}“: "where" ist drinnen, draußen oder beides`);
-    const c = Array.isArray(p.at) ? p.at.map(Number) : String(p.at || '').split(',').map(Number);
+    const track = p.track ? readTrack(String(p.track)) : null;
+    if (p.track && !track) throw new Error(`ha-weekend-card: places, „${p.name}“: "track" ist kein gültiger Verlauf (Encoded Polyline)`);
+    const c = Array.isArray(p.at) ? p.at.map(Number) : !p.at && track ? [track[0][1], track[0][0]] : String(p.at || '').split(',').map(Number);
+    const point = ([lon, lat]) => ({ lat, lon });
+    const length = !track ? 0 : Number(p.length) > 0 ? Number(p.length) : track.slice(1).reduce((n, q, k) => n + distanceKm(point(track[k]), point(q)), 0);
     const s = String(p.season || '').match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
     if (p.season && !s) throw new Error(`ha-weekend-card: places, „${p.name}“: "season" als Monate schreiben, z. B. "3-11"`);
-    return { name: String(p.name), town: String(p.town || ''), lat: c.length === 2 ? c[0] : NaN, lon: c.length === 2 ? c[1] : NaN, where, icon: p.icon || '', age: Number(p.age) || 0, note: String(p.note || ''), season: s ? [Number(s[1]), Number(s[2])] : null };
+    return { name: String(p.name), town: String(p.town || ''), lat: c.length === 2 ? c[0] : NaN, lon: c.length === 2 ? c[1] : NaN, where, icon: p.icon || '', age: Number(p.age) || 0, note: String(p.note || ''), track, length, round: !!track && distanceKm(point(track[0]), point(track[track.length - 1])) < 0.15, heights: Array.isArray(p.heights) && p.heights.length === 2 ? p.heights.map(Number) : null, season: s ? [Number(s[1]), Number(s[2])] : null };
   });
 }
 
@@ -451,7 +489,7 @@ export function plans({ day, free, weather, events = [], places = [], venues = p
     if (size < 1.25 * HOUR) return null;
     let best = first;
     if (p.where !== 'in') for (let t = first; t + size <= last; t += HALF) if (wet(t, t + size) < wet(best, best + size)) best = t;
-    return { kind: 'place', name: p.name, sub: [p.town, { in: 'drinnen', out: 'draußen' }[p.where]].filter(Boolean).join(', '), start: best, end: Math.floor((best + size) / (HALF / 2)) * (HALF / 2), known: true, way, item: p, ...(d ? { ...d, leave: Math.floor((best - way) / FIVE) * FIVE } : { leave: null, min: 0, about: true }) };
+    return { kind: 'place', name: p.name, sub: [p.town, p.track ? 'Wandern' : { in: 'drinnen', out: 'draußen' }[p.where]].filter(Boolean).join(', '), start: best, end: Math.floor((best + size) / (HALF / 2)) * (HALF / 2), known: true, way, item: p, ...(d ? { ...d, leave: Math.floor((best - way) / FIVE) * FIVE } : { leave: null, min: 0, about: true }) };
   };
 
   const ev = events.filter((e) => !not.some((n) => sameTitle(n, e.title))).map(event).filter(Boolean);
