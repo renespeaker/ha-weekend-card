@@ -552,6 +552,69 @@ export function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13, line =
   return { tiles, pins, line: (path.length ? path : at).map(xy) };
 }
 
+/* ---------- Parken ---------- */
+
+/** `parking` aus der Konfiguration prüfen und aufräumen. */
+export function readParking(c) {
+  const fail = (t) => { throw new Error(`ha-weekend-card: parking, ${t}`); };
+  if (!c) return { garages: [], ride: [], nearby: false };
+  if (c === true || typeof c !== 'object' || Array.isArray(c)) fail('erwartet werden "garages", "ride" oder "nearby"');
+  const spot = (x, i, kind) => {
+    if (!x || !x.name) fail(`${kind}, Eintrag ${i + 1}: "name" fehlt`);
+    const at = (Array.isArray(x.at) ? x.at : String(x.at || '').split(',')).map(Number);
+    if (at.length !== 2 || !at.every(Number.isFinite)) fail(`„${x.name}“: "at" ist Breite und Länge, z. B. [50.7, 7.1]`);
+    return { name: String(x.name), short: String(x.short || x.name), text: String(x.text || ''), lat: at[0], lon: at[1], spaces: Number(x.spaces) || 0 };
+  };
+  const garages = [].concat(c.garages || []).map((x, i) => {
+    const g = spot(x, i, 'garages');
+    if (!/^sensor\./.test(x.entity || '')) fail(`„${g.name}“: "entity" ist der Sensor mit den freien Plätzen (sensor.…)`);
+    return { ...g, entity: x.entity };
+  });
+  const ride = [].concat(c.ride || []).map((x, i) => ({ ...spot(x, i, 'ride'), label: String(x.label || ''), price: String(x.price || ''), walk: !!x.walk }));
+  return { garages, ride, nearby: c.nearby === true };
+}
+
+/** Freie Plätze je Parkhaus, die meisten zuerst; ohne Zahl ans Ende. */
+export function garageList(garages, states) {
+  return garages.map((g) => {
+    const raw = states && states[g.entity] && states[g.entity].state;
+    const free = /^\d+(\.0+)?$/.test(String(raw)) ? Number(raw) : null;
+    const share = free !== null && g.spaces ? free / g.spaces : 1;
+    return { ...g, free, share: Math.min(1, share), level: free === null ? '' : free < 20 || share < 0.05 ? 'bad' : share < 0.2 ? 'warn' : 'ok' };
+  }).sort((a, b) => (b.free === null ? -1 : b.free) - (a.free === null ? -1 : a.free));
+}
+
+const NO_ACCESS = ['private', 'no', 'permit', 'residents', 'employees', 'delivery', 'military'];
+const ROADSIDE = ['lane', 'on_kerb', 'half_on_kerb', 'shoulder'];
+
+/** Abfrage an OpenStreetMap (Overpass): Parkplätze rund um ein Ziel. */
+export const parkingQuery = (p, radius = 800) => `[out:json][timeout:20];nwr[amenity=parking](around:${radius},${p.lat.toFixed(4)},${p.lon.toFixed(4)});out center 250;`;
+
+/**
+ * Den besten Parkplatz zum Ziel wählen: nah, möglichst kostenlos, öffentlich. Ist ein anderer deutlich näher,
+ * steht er als `near` dabei.
+ */
+export function bestParking(elements, place) {
+  const list = (Array.isArray(elements) ? elements : []).map((e) => {
+    const t = e.tags || {};
+    const c = e.center || e;
+    const spaces = Number(t.capacity) || 0;
+    if (!Number.isFinite(c.lat) || !Number.isFinite(c.lon) || NO_ACCESS.includes(t.access) || ROADSIDE.includes(t.parking) || (spaces && spaces < 5)) return null;
+    const fee = t['fee:conditional'] ? 'part' : t.fee === 'no' ? 'no' : t.fee === 'yes' ? 'yes' : t.fee ? 'part' : '';
+    const m = Math.round(distanceKm(place, c) * 1000);
+    return { name: String(t.name || ''), lat: c.lat, lon: c.lon, m, fee, spaces, guests: t.access === 'customers', limit: !!t.maxstay && !/^(no|none|unlimited)$/.test(t.maxstay), score: m + { no: 0, '': 150, part: 250, yes: 400 }[fee] + (t.access === 'customers' ? 50 : 0) };
+  }).filter(Boolean).sort((a, b) => a.score - b.score);
+  if (!list.length) return null;
+  const near = list.reduce((a, b) => (b.m < a.m ? b : a));
+  return { ...list[0], near: near !== list[0] && list[0].m - near.m >= 100 ? near : null };
+}
+
+/** „etwa 250 m entfernt, kostenlos, 80 Plätze“ */
+export function parkingText(p) {
+  const m = p.m < 50 ? 'direkt am Ziel' : `etwa ${p.m < 1000 ? `${Math.round(p.m / 50) * 50} m` : `${(p.m / 1000).toFixed(1).replace('.', ',')} km`} entfernt`;
+  return [m, { no: 'kostenlos', yes: 'kostenpflichtig', part: 'zeitweise kostenpflichtig', '': 'Gebühr unbekannt' }[p.fee], p.spaces ? `${p.spaces} Plätze` : '', p.guests ? 'nur für Gäste' : '', p.limit ? 'Parkdauer begrenzt' : ''].filter(Boolean).join(', ');
+}
+
 /* ---------- Praktisches ---------- */
 
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];

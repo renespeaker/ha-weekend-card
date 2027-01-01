@@ -27,6 +27,14 @@ cards:
     route: true   # Fahrtroute als Linie in der großen Karte; schickt den gerundeten Standort an routing.openstreetmap.de
     bike: 8       # Ziele bis 8 km Luftlinie zeigen auch die Radstrecke
     waste: calendar.abfall
+    parking:
+      nearby: true   # Parkplatz am Ausflugsziel; schickt dessen Koordinaten an overpass-api.de
+      garages:
+        - { name: Parkhaus Bahnhof, short: Bahnhof, text: Gleisweg, entity: sensor.parken_bahnhof, spaces: 420, at: [50.997, 9.995] }
+        - { name: Rathausgarage, short: Rathaus, text: Marktstraße, entity: sensor.parken_rathaus, spaces: 280, at: [51.001, 10.002] }
+      ride:
+        - { name: P+R Nord, short: Nord, text: Straßenbahn 3, label: Linie 3, spaces: 120, at: [51.02, 10.01] }
+        - { name: Ufergarage, short: Ufer, text: 10 Minuten zu Fuß, label: "1 € je Stunde", price: "1,00 €", walk: true, at: [51.0, 9.985] }
     open_sundays:
       - { date: "2027-03-21", place: Innenstadt, hours: 13 bis 18 }
     places:
