@@ -22,6 +22,10 @@ export const STATES = {
   'zone.home': { state: '0', attributes: { latitude: 51, longitude: 10 } },
   'sensor.termine_stadt': { state: '2', attributes: { entries: [feed('Bilderbuchkino (4+)', 'so', '15:00', 'Eine Geschichte vom kleinen Bären.'), feed('Forschertag für Kinder', 'so', '11:30')] } },
   'sensor.e10_lindenallee': { state: '1.67', attributes: { brand: 'Q1', street: 'Lindenallee', fuel_type: 'e10' } },
+  'sensor.parken_rathaus': { state: '9', attributes: {} },
+  'sensor.parken_bahnhof': { state: '214', attributes: {} },
+  'sensor.parken_theater': { state: '38', attributes: {} },
+  'sensor.parken_schloss': { state: 'unavailable', attributes: {} },
   'todo.einkauf': { state: '3', attributes: {} },
 };
 for (const id of Object.keys(CALENDARS)) STATES[id] = { state: 'off', attributes: { supported_features: id === 'calendar.familie' ? 1 : 0 } };
@@ -32,6 +36,20 @@ export const CONFIG = {
   codes: { A: 'Anna' },
   events: [{ entity: 'calendar.kinder', name: 'Familienkalender' }, { entity: 'sensor.termine_stadt', name: 'Stadt Musterstadt' }, { entity: 'calendar.maerkte', name: 'Marktkalender', kind: 'markt' }],
   shopping: 'todo.einkauf', waste: 'calendar.abfall', fuel: { type: 'e10', entities: ['sensor.e10_lindenallee'] },
+  parking: {
+    nearby: true,
+    garages: [
+      { name: 'Rathausgarage', short: 'Rathaus', text: 'Marktstraße', entity: 'sensor.parken_rathaus', spaces: 280, at: [51.001, 10.002] },
+      { name: 'Parkhaus Bahnhof', short: 'Bahnhof', text: 'Gleisweg', entity: 'sensor.parken_bahnhof', spaces: 420, at: [50.997, 9.995] },
+      { name: 'Theatergarage', short: 'Theater', text: 'Uferstraße', entity: 'sensor.parken_theater', spaces: 300, at: [51.004, 10.006] },
+      { name: 'Schlossgarage', short: 'Schloss', text: 'Parkallee', entity: 'sensor.parken_schloss', spaces: 190, at: [50.999, 10.009] },
+    ],
+    ride: [
+      { name: 'P+R Nord', short: 'Nord', text: 'Straßenbahn 3', label: 'Linie 3', spaces: 120, at: [51.02, 10.01] },
+      { name: 'P+R Festwiese', short: 'Festwiese', text: 'Bus 12 und 14', label: 'Bus', at: [51.01, 10.04] },
+      { name: 'Ufergarage', short: 'Ufer', text: '10 Minuten zu Fuß', label: '1 € je Stunde', price: '1,00 €', walk: true, at: [51.0, 9.985] },
+    ],
+  },
   open_sundays: [{ date: '2027-03-21', place: 'Innenstadt', hours: '13 bis 18' }],
   places: [
     { name: 'Wildgehege', town: 'Lindenau', at: [51.05, 10.08], where: 'draußen', icon: 'tiere' },

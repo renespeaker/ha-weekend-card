@@ -244,3 +244,29 @@ test('Große Karte: Fahrrad nur für nahe Ziele, die Runde zuerst', () => {
   assert.deepEqual(L.modes({ track: null, km: 3 }, { home: true, bike: 0 }), ['car']);
   assert.deepEqual(L.modes({ track: null, km: null }, { home: false, bike: 8 }), []);
 });
+
+test('Parken: Konfiguration prüfen, freie Plätze sortieren und einstufen', () => {
+  const at = [51, 10];
+  const c = L.readParking({ nearby: true, garages: [{ name: 'A', entity: 'sensor.a', spaces: 300, at }, { name: 'B', entity: 'sensor.b', spaces: 800, at }, { name: 'C', entity: 'sensor.c', spaces: 300, at }, { name: 'D', entity: 'sensor.d', spaces: 300, at }], ride: [{ name: 'P+R', at }] });
+  const l = L.garageList(c.garages, { 'sensor.a': { state: '9' }, 'sensor.b': { state: '412' }, 'sensor.c': { state: '41' }, 'sensor.d': { state: 'unavailable' } });
+  assert.deepEqual(l.map((g) => [g.name, g.free, g.level]), [['B', 412, 'ok'], ['C', 41, 'warn'], ['A', 9, 'bad'], ['D', null, '']]);
+  assert.equal(L.garageList(c.garages, { 'sensor.a': { state: '0' } })[0].free, 0);
+  assert.deepEqual(L.readParking(undefined), { garages: [], ride: [], nearby: false });
+  assert.throws(() => L.readParking(true));
+  assert.throws(() => L.readParking({ garages: [{ name: 'A', at, entity: 'light.a' }] }), /entity/);
+  assert.throws(() => L.readParking({ ride: [{ name: 'A' }] }), /at/);
+});
+
+test('Parken am Ziel: nah und kostenlos zuerst, private fallen weg, der nähere steht dabei', () => {
+  const place = { lat: 51, lon: 10 };
+  const lot = (m, tags) => ({ type: 'way', center: { lat: 51 + m / 111195, lon: 10 }, tags: { amenity: 'parking', ...tags } });
+  const b = L.bestParking([lot(20, { access: 'private' }), lot(30, { parking: 'lane' }), lot(100, { fee: 'yes', name: 'Teuer' }), lot(350, { fee: 'no', name: 'Waldparkplatz', capacity: '80' }), lot(700, { fee: 'no' })], place);
+  assert.equal(b.name, 'Waldparkplatz');
+  assert.equal(b.near.name, 'Teuer');
+  assert.equal(L.parkingText(b), 'etwa 350 m entfernt, kostenlos, 80 Plätze');
+  assert.equal(L.parkingText(b.near), 'etwa 100 m entfernt, kostenpflichtig');
+  assert.equal(L.bestParking([lot(80, { fee: 'yes' }), lot(790, { fee: 'no' })], place).fee, 'yes'); // kostenlos, aber viel zu weit
+  assert.equal(L.bestParking([lot(10, { access: 'no' })], place), null);
+  assert.equal(L.parkingText(L.bestParking([lot(10, { access: 'customers', fee: 'Mo-Fr 08:00-18:00', maxstay: '2 hours' })], place)), 'direkt am Ziel, zeitweise kostenpflichtig, nur für Gäste, Parkdauer begrenzt');
+  assert.match(L.parkingQuery(place), /around:800,51\.0000,10\.0000/);
+});

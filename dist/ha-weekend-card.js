@@ -554,6 +554,69 @@ function mapView(points, w, h, { pad = 26, gap = 25, zoomMax = 13, line = [] } =
   return { tiles, pins, line: (path.length ? path : at).map(xy) };
 }
 
+/* ---------- Parken ---------- */
+
+/** `parking` aus der Konfiguration prüfen und aufräumen. */
+function readParking(c) {
+  const fail = (t) => { throw new Error(`ha-weekend-card: parking, ${t}`); };
+  if (!c) return { garages: [], ride: [], nearby: false };
+  if (c === true || typeof c !== 'object' || Array.isArray(c)) fail('erwartet werden "garages", "ride" oder "nearby"');
+  const spot = (x, i, kind) => {
+    if (!x || !x.name) fail(`${kind}, Eintrag ${i + 1}: "name" fehlt`);
+    const at = (Array.isArray(x.at) ? x.at : String(x.at || '').split(',')).map(Number);
+    if (at.length !== 2 || !at.every(Number.isFinite)) fail(`„${x.name}“: "at" ist Breite und Länge, z. B. [50.7, 7.1]`);
+    return { name: String(x.name), short: String(x.short || x.name), text: String(x.text || ''), lat: at[0], lon: at[1], spaces: Number(x.spaces) || 0 };
+  };
+  const garages = [].concat(c.garages || []).map((x, i) => {
+    const g = spot(x, i, 'garages');
+    if (!/^sensor\./.test(x.entity || '')) fail(`„${g.name}“: "entity" ist der Sensor mit den freien Plätzen (sensor.…)`);
+    return { ...g, entity: x.entity };
+  });
+  const ride = [].concat(c.ride || []).map((x, i) => ({ ...spot(x, i, 'ride'), label: String(x.label || ''), price: String(x.price || ''), walk: !!x.walk }));
+  return { garages, ride, nearby: c.nearby === true };
+}
+
+/** Freie Plätze je Parkhaus, die meisten zuerst; ohne Zahl ans Ende. */
+function garageList(garages, states) {
+  return garages.map((g) => {
+    const raw = states && states[g.entity] && states[g.entity].state;
+    const free = /^\d+(\.0+)?$/.test(String(raw)) ? Number(raw) : null;
+    const share = free !== null && g.spaces ? free / g.spaces : 1;
+    return { ...g, free, share: Math.min(1, share), level: free === null ? '' : free < 20 || share < 0.05 ? 'bad' : share < 0.2 ? 'warn' : 'ok' };
+  }).sort((a, b) => (b.free === null ? -1 : b.free) - (a.free === null ? -1 : a.free));
+}
+
+const NO_ACCESS = ['private', 'no', 'permit', 'residents', 'employees', 'delivery', 'military'];
+const ROADSIDE = ['lane', 'on_kerb', 'half_on_kerb', 'shoulder'];
+
+/** Abfrage an OpenStreetMap (Overpass): Parkplätze rund um ein Ziel. */
+const parkingQuery = (p, radius = 800) => `[out:json][timeout:20];nwr[amenity=parking](around:${radius},${p.lat.toFixed(4)},${p.lon.toFixed(4)});out center 250;`;
+
+/**
+ * Den besten Parkplatz zum Ziel wählen: nah, möglichst kostenlos, öffentlich. Ist ein anderer deutlich näher,
+ * steht er als `near` dabei.
+ */
+function bestParking(elements, place) {
+  const list = (Array.isArray(elements) ? elements : []).map((e) => {
+    const t = e.tags || {};
+    const c = e.center || e;
+    const spaces = Number(t.capacity) || 0;
+    if (!Number.isFinite(c.lat) || !Number.isFinite(c.lon) || NO_ACCESS.includes(t.access) || ROADSIDE.includes(t.parking) || (spaces && spaces < 5)) return null;
+    const fee = t['fee:conditional'] ? 'part' : t.fee === 'no' ? 'no' : t.fee === 'yes' ? 'yes' : t.fee ? 'part' : '';
+    const m = Math.round(distanceKm(place, c) * 1000);
+    return { name: String(t.name || ''), lat: c.lat, lon: c.lon, m, fee, spaces, guests: t.access === 'customers', limit: !!t.maxstay && !/^(no|none|unlimited)$/.test(t.maxstay), score: m + { no: 0, '': 150, part: 250, yes: 400 }[fee] + (t.access === 'customers' ? 50 : 0) };
+  }).filter(Boolean).sort((a, b) => a.score - b.score);
+  if (!list.length) return null;
+  const near = list.reduce((a, b) => (b.m < a.m ? b : a));
+  return { ...list[0], near: near !== list[0] && list[0].m - near.m >= 100 ? near : null };
+}
+
+/** „etwa 250 m entfernt, kostenlos, 80 Plätze“ */
+function parkingText(p) {
+  const m = p.m < 50 ? 'direkt am Ziel' : `etwa ${p.m < 1000 ? `${Math.round(p.m / 50) * 50} m` : `${(p.m / 1000).toFixed(1).replace('.', ',')} km`} entfernt`;
+  return [m, { no: 'kostenlos', yes: 'kostenpflichtig', part: 'zeitweise kostenpflichtig', '': 'Gebühr unbekannt' }[p.fee], p.spaces ? `${p.spaces} Plätze` : '', p.guests ? 'nur für Gäste' : '', p.limit ? 'Parkdauer begrenzt' : ''].filter(Boolean).join(', ');
+}
+
 /* ---------- Praktisches ---------- */
 
 const WD = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
@@ -615,7 +678,7 @@ function cheapest(hass, cfg = {}) {
 }
 
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const CLOSE_AFTER = 90000; // Fenster schließt sich von selbst, das Panel hängt im Flur
@@ -634,6 +697,8 @@ const MAP_H = 296;
 const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const ROUTER = 'https://routing.openstreetmap.de/routed-car/route/v1/driving'; // Streckendienst des FOSSGIS e.V.
 const BIKE = 'https://routing.openstreetmap.de/routed-bike/route/v1/driving';
+const OVERPASS = 'https://overpass-api.de/api/interpreter'; // OpenStreetMap-Abfragen, ebenfalls FOSSGIS
+const PARKING_FOR = 60 * 24 * HOUR; // Parkplätze ändern sich selten, so lange merkt die Karte sie sich
 const WALK_SPEED = 3, BIKE_SPEED = 10; // km/h mit Kindern
 const MODES = { walk: 'Runde', car: 'Auto', bike: 'Fahrrad' };
 const num = (x) => (x < 10 ? x.toFixed(1).replace('.', ',') : String(Math.round(x)));
@@ -668,6 +733,7 @@ const P = {
   cart: '<path d="M3 4h2.500l2.300 11h10.400L20.500 8H6.300"/><circle cx="9" cy="19" r="1.500"/><circle cx="17" cy="19" r="1.500"/>',
   fuel: '<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M7 7h4v4H7zM14 12h2a1.500 1.500 0 0 1 1.500 1.500V17a1.700 1.700 0 0 0 3.500 0V9l-3-3"/>',
   shop: '<path d="M4 10v10h16V10M3 10l2-6h14l2 6zM9.500 20v-6h5v6"/>',
+  park_p: '<rect x="3.500" y="3.500" width="17" height="17" rx="4"/><path d="M9.500 17V7.500h3.700a2.900 2.900 0 0 1 0 5.800H9.500"/>',
   bin: '<path d="M5 7h14M9 7V4h6v3M6.500 7l1 14h9l1-14M10.500 11v6M13.500 11v6"/>',
 };
 const PLACE_ICONS = ['tiere', 'spielplatz', 'natur', 'schwimmen', 'museum', 'burg', 'toben', 'bauernhof', 'park', 'wandern'];
@@ -677,8 +743,8 @@ const NAMES = ['Samstag', 'Sonntag'];
 
 const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
-  --bg:#F2F4F6;--card:#FFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#13795C;--rain:#3D8FE6;--cloud:#C3CCD4;--soft:#46525D}
-:host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;--good:#5FD4B1;--rain:#6CB6FF;--cloud:#4A5966;--soft:#B4C0CA}
+  --bg:#F2F4F6;--card:#FFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;--accent:#F2B544;--good:#13795C;--rain:#3D8FE6;--cloud:#C3CCD4;--soft:#46525D;--ok:#1E9E7A;--warn:#C98A00;--bad:#D64545}
+:host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;--good:#5FD4B1;--rain:#6CB6FF;--cloud:#4A5966;--soft:#B4C0CA;--ok:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B}
 *{box-sizing:border-box;margin:0}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
   grid-template-columns:584px 340px 300px;grid-template-rows:96px 752px 120px;background:var(--bg);color:var(--text);font-size:15px;line-height:1.35;font-variant-numeric:tabular-nums}
@@ -785,10 +851,16 @@ button.map{display:block;width:100%}
 
 .foot{grid-column:1/4;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .foot .c{flex-direction:row;gap:14px;align-items:center;padding:0 18px}.foot svg{width:30px;height:30px}
-.foot .c>div{min-width:0}
+.foot .c>div{min-width:0}.foot.five .c{gap:12px;padding:0 16px}.foot button.c{font:inherit;text-align:left}
 .foot b{font-size:18px;display:block;line-height:1.25;margin-top:3px}
 .foot span{font-size:14px;color:var(--muted);line-height:1.3;margin-top:1px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 
+.pill{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;gap:8px;height:40px;padding:0 13px;border-radius:20px;background:var(--card);border:2px solid var(--k,var(--text));font-size:16px;font-weight:600;white-space:nowrap;box-shadow:0 1px 6px rgba(0,0,0,.25)}
+.pill b{font-size:19px;font-weight:700}.pill em{font-style:normal;font-size:15px;color:var(--muted)}.pill u{width:11px;height:11px;border-radius:50%;background:var(--k)}
+.pr{flex:0 1 76px;min-height:60px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:center;column-gap:10px}
+.pr>b{font-size:17px;font-weight:600;line-height:1.25;grid-column:1}.pr>span{font-size:14px;color:var(--muted);grid-column:1}
+.pr>strong{font-size:24px;line-height:1;align-self:center;grid-row:1/3;grid-column:2;text-align:right}.pr>strong small{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-top:3px}
+.pr>i{grid-column:1/3;height:6px;border-radius:3px;background:var(--inner);margin-top:7px;overflow:hidden}.pr>i u{display:block;height:100%;background:var(--k);border-radius:3px}
 .veil{position:absolute;inset:0;background:rgba(15,20,24,.55);display:grid;place-items:center}
 .sheet{width:820px;max-height:900px;background:var(--card);border-radius:12px;padding:28px 32px;display:flex;flex-direction:column;overflow:hidden}
 .sheet h2{font-size:32px;line-height:1.2;text-wrap:balance}
@@ -833,6 +905,7 @@ class HaWeekendCard extends HTMLElement {
     if (c.route && c.route !== true && !/^https:\/\//.test(c.route)) throw new Error('ha-weekend-card: "route" ist true, false oder die Adresse eines OSRM-Dienstes (https://…)');
     if (c.bike && !(Number(c.bike) > 0)) throw new Error('ha-weekend-card: "bike" ist die größte Entfernung in Kilometern, z. B. 8');
     if (c.bike && c.route !== true) throw new Error('ha-weekend-card: "bike" braucht "route: true"');
+    this._parking = readParking(c.parking);
     this._ways = {};
     this._wasteCals = [].concat(c.waste || []);
     this._sundays = [].concat(c.open_sundays || []);
@@ -860,7 +933,8 @@ class HaWeekendCard extends HTMLElement {
     if (this.isConnected && !this._root) this._build();
     const feeds = this._sources.filter((s) => s.entity.startsWith('sensor.')).map((s) => hass && hass.states && hass.states[s.entity]);
     const todo = hass && hass.states && hass.states[this._config.shopping];
-    const seen = [!!(hass && hass.themes && hass.themes.darkMode), ...feeds];
+    const garages = this._parking.garages.map((g) => hass && hass.states && hass.states[g.entity]);
+    const seen = [!!(hass && hass.themes && hass.themes.darkMode), ...feeds, ...garages];
     if (todo !== this._todoSeen) {
       this._todoSeen = todo;
       this._loadTodo();
@@ -914,6 +988,7 @@ class HaWeekendCard extends HTMLElement {
     }
     this._drive = this._mem.drive || {};
     this._checked = this._mem.checked || 0;
+    this._lots = this._mem.lots || {};
     this._watch();
     this._queue();
   }
@@ -922,7 +997,7 @@ class HaWeekendCard extends HTMLElement {
     const now = this._now().getTime();
     for (const k of Object.keys(this._drive)) if (now - this._drive[k].t > 24 * HOUR) delete this._drive[k];
     try {
-      localStorage.setItem(STORE, JSON.stringify({ drive: this._drive, checked: this._checked }));
+      localStorage.setItem(STORE, JSON.stringify({ drive: this._drive, checked: this._checked, lots: Object.fromEntries(Object.entries(this._lots || {}).filter(([, x]) => x.t && now - x.t < PARKING_FOR)) }));
     } catch (e) { /* ohne Speicher gilt alles nur bis zum Neuladen */ }
   }
 
@@ -1145,6 +1220,37 @@ class HaWeekendCard extends HTMLElement {
     this._queue();
   }
 
+  /** Parkplatz zum gewählten Ziel aus OpenStreetMap, nur mit `parking: { nearby: true }` und nur beim Antippen. */
+  async _lot(p) {
+    if (!this._parking.nearby || !Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
+    this._lots = this._lots || {};
+    const key = `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
+    const now = this._now().getTime();
+    const old = this._lots[key];
+    if (old && (old.busy || old.failed || now - old.t < PARKING_FOR)) return;
+    this._lots[key] = { busy: true };
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 25000);
+    try {
+      // Der Dienst verlangt von Browsern einen Referer, den Home Assistant sonst unterdrückt.
+      const r = await fetch(OVERPASS, { method: 'POST', body: new URLSearchParams({ data: parkingQuery(p) }), referrerPolicy: 'strict-origin-when-cross-origin', signal: stop.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      // Überlastet antwortet der Dienst mit 200 und einem Hinweis statt Daten.
+      if (!Array.isArray(j.elements) || /error|timed out/i.test(j.remark || '')) throw new Error(j.remark || 'keine Daten');
+      this._lots[key] = { t: now, lot: bestParking(j.elements, p) };
+      this._save();
+    } catch (e) {
+      console.warn('ha-weekend-card: Parkplätze nicht verfügbar', p.name, e);
+      this._lots[key] = { failed: true };
+      setTimeout(() => { delete this._lots[key]; }, 5 * 60000);
+    }
+    clearTimeout(timer);
+    this._queue();
+  }
+
+  _lotOf(p) { return (this._parking.nearby && Number.isFinite(p.lat) && (this._lots || {})[`${p.lat.toFixed(4)},${p.lon.toFixed(4)}`]) || null; }
+
   /* ---------- Bedienung ---------- */
 
   _onClick(ev) {
@@ -1175,6 +1281,13 @@ class HaWeekendCard extends HTMLElement {
     const mode = path.find((n) => n.dataset && n.dataset.mode !== undefined);
     if (mode && this._open && this._open.type === 'map') {
       this._pick(this._open, this._open.sel, mode.dataset.mode);
+      return;
+    }
+    const tab = path.find((n) => n.dataset && n.dataset.tab !== undefined);
+    if (tab && this._open && this._open.type === 'parking') {
+      this._open.tab = tab.dataset.tab;
+      this._until = this._now().getTime() + CLOSE_AFTER;
+      this._queue();
       return;
     }
     const sel = path.find((n) => n.dataset && n.dataset.sel !== undefined);
@@ -1269,6 +1382,7 @@ class HaWeekendCard extends HTMLElement {
     if (p) {
       o.mode = mode || this._modes(p)[0] || '';
       this._way(p, o.mode);
+      if (o.mode !== 'bike') this._lot(p);
     }
     this._queue();
   }
@@ -1368,9 +1482,15 @@ class HaWeekendCard extends HTMLElement {
     return `<button class="row" ${big ? `data-sel="${esc(p.name)}"` : this._tap(Number.isFinite(p.lat) && Number.isFinite(p.lon) ? { type: 'map', list: this._spots, sel: p.name } : { type: 'place', p })}><span class="pin${p.on ? ' on' : ''}">${p.no}</span><span style="min-width:0"><span class="n cut">${esc(p.name)}</span><span class="p cut" style="display:block">${esc(sub)}</span></span><span class="m">${m}</span></button>`;
   }
 
+  _tiles(v) {
+    return v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('');
+  }
+
+  _hideBroken(el) { el.querySelectorAll('img').forEach((x) => { x.onerror = () => { x.style.visibility = 'hidden'; }; }); }
+
   /** Karten bleiben beim Neuzeichnen als Element erhalten, damit sie nicht jede Minute flackern. */
   _map(slot, list, w, h, opt = {}) {
-    const key = JSON.stringify([this._config.tiles, opt.id, opt.dash, opt.line && opt.line.length, opt.fixed, list.map((p) => [p.no, p.on, p.lat, p.lon])]);
+    const key = JSON.stringify([this._config.tiles, opt.id, opt.dash, opt.line && opt.line.length, opt.fixed, list.map((p) => [p.no, p.on, p.lot, p.lat, p.lon])]);
     this._maps = this._maps || {};
     const old = this._maps[slot];
     if (old && old.key === key) return old.el;
@@ -1382,18 +1502,19 @@ class HaWeekendCard extends HTMLElement {
       el.dataset.big = '';
       el.setAttribute('aria-label', 'Karte groß zeigen');
     }
-    const line = opt.line || opt.dash ? v.line.map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ') : '';
+    const line = opt.line || opt.dash ? (opt.line ? v.line : v.line.filter((q, i) => !list[i].lot)).map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ') : '';
     const way = !line ? '' : opt.line
       ? `<svg class="way" aria-hidden="true"><polyline points="${line}" stroke="var(--card)" stroke-width="11"/><polyline points="${line}" stroke="var(--text)" stroke-width="5"/></svg>`
       : `<svg class="way" aria-hidden="true"><polyline points="${line}" stroke="var(--text)" stroke-width="4" stroke-dasharray="1 11"/></svg>`;
     const pin = (p, q) => {
       const at = `style="left:${q.x.toFixed(1)}px;top:${q.y.toFixed(1)}px"`;
       if (p.home) return `<span class="pin" ${at} role="img" aria-label="Zuhause">${ic('home')}</span>`;
+      if (p.lot) return `<span class="pin" ${at} role="img" aria-label="Parkplatz">P</span>`;
       return small || opt.fixed ? `<span class="pin${p.on || opt.fixed ? ' on' : ''}" ${at}>${p.no}</span>` : `<button class="pin${p.on ? ' on' : ''}" ${at} data-sel="${esc(p.name)}" aria-label="${esc(p.name)}">${p.no}</button>`;
     };
     // Home Assistant unterdrückt den Referer, die Kachel-Server von OpenStreetMap verlangen ihn.
-    el.innerHTML = `${v.tiles.map((t) => `<img alt="" referrerpolicy="strict-origin-when-cross-origin" src="${esc(String(this._config.tiles).replace('{z}', t.z).replace('{x}', t.x).replace('{y}', t.y))}" style="left:${t.left.toFixed(1)}px;top:${t.top.toFixed(1)}px;width:${(t.size + 0.6).toFixed(1)}px;height:${(t.size + 0.6).toFixed(1)}px">`).join('')}${way}${v.pins.map((q, i) => pin(list[i], q)).join('')}<i>© OpenStreetMap${opt.line && opt.id !== 'walk' && this._config.route === true ? ', Strecke: OSRM, FOSSGIS' : ''}</i>${small ? `<span class="zoom">${ic('big')}</span>` : ''}`;
-    el.querySelectorAll('img').forEach((x) => { x.onerror = () => { x.style.visibility = 'hidden'; }; });
+    el.innerHTML = `${this._tiles(v)}${way}${v.pins.map((q, i) => pin(list[i], q)).join('')}<i>© OpenStreetMap${opt.line && opt.id !== 'walk' && this._config.route === true ? ', Strecke: OSRM, FOSSGIS' : ''}</i>${small ? `<span class="zoom">${ic('big')}</span>` : ''}`;
+    this._hideBroken(el);
     this._maps[slot] = { key, el };
     return el;
   }
@@ -1406,9 +1527,68 @@ class HaWeekendCard extends HTMLElement {
     const p = o.list.find((x) => x.name === o.sel);
     const look = { pad: 70, gap: 50, zoomMax: 15 };
     if (!p) return this._map('big', [...start, ...o.list], BIG_W, BIG_H, look);
-    if (o.mode === 'walk') return this._map('big', [{ ...p, lon: p.track[0][0], lat: p.track[0][1] }], BIG_W, BIG_H, { ...look, id: 'walk', fixed: true, line: p.track });
+    const found = o.mode === 'bike' ? null : (this._lotOf(p) || {}).lot;
+    const lot = found ? [{ lot: true, lat: found.lat, lon: found.lon }] : [];
+    if (o.mode === 'walk') return this._map('big', [{ ...p, lon: p.track[0][0], lat: p.track[0][1] }, ...lot], BIG_W, BIG_H, { ...look, id: 'walk', fixed: true, line: p.track });
     const line = (this._ways[`${o.mode}|${p.name}`] || {}).line;
-    return this._map('big', [...start, p], BIG_W, BIG_H, { ...look, id: o.mode, fixed: true, ...(line ? { line } : { dash: !!home }) });
+    return this._map('big', [...start, p, ...lot], BIG_W, BIG_H, { ...look, id: o.mode, fixed: true, ...(line ? { line } : { dash: !!home }) });
+  }
+
+  /** Karte im Parken-Fenster mit Schildern statt Nummern. */
+  _parkMap(tab, list) {
+    const key = JSON.stringify([tab, list.map((g) => [g.short, g.free, g.level])]);
+    this._maps = this._maps || {};
+    if (this._maps.parking && this._maps.parking.key === key) return this._maps.parking.el;
+    const v = mapView(list, BIG_W, BIG_H, { pad: 90, gap: 52, zoomMax: 16 });
+    const el = document.createElement('div');
+    el.className = 'map';
+    el.innerHTML = `${this._tiles(v)}${v.pins.map((q, i) => {
+      const g = list[i];
+      return `<span class="pill" style="left:${Math.min(BIG_W - 105, Math.max(105, q.x)).toFixed(1)}px;top:${q.y.toFixed(1)}px${g.level ? `;--k:var(--${g.level})` : ''}">${g.level ? '<u></u>' : ''}${esc(g.short)}${tab === 'garages' ? `<b>${g.free === null ? '–' : g.free}</b>` : g.label ? `<em>${esc(g.label)}</em>` : ''}</span>`;
+    }).join('')}<i>© OpenStreetMap</i>`;
+    this._hideBroken(el);
+    this._maps.parking = { key, el };
+    return el;
+  }
+
+  /** Reiter des Parken-Fensters mit ihren Einträgen; leere fallen weg. */
+  _parkTabs() {
+    const states = (this._hass && this._hass.states) || {};
+    return [['garages', 'Parkhäuser', garageList(this._parking.garages, states)], ['ride', 'Park & Ride', this._parking.ride]].filter((t) => t[2].length);
+  }
+
+  _parkTab(o) {
+    const tabs = this._parkTabs();
+    return tabs.find((t) => t[0] === o.tab) || tabs[0];
+  }
+
+  _parkSheet(o) {
+    const tabs = this._parkTabs();
+    const [id, , list] = this._parkTab(o);
+    const title = `Parken${this._config.town ? ` in ${this._config.town}` : ''}`;
+    const row = (g, value, unit, bar) => `<div class="pr"${g.level ? ` style="--k:var(--${g.level})"` : ''}><b class="cut"${value ? '' : ' style="grid-column:1/3"'}>${esc(g.name)}</b><span class="cut"${value ? '' : ' style="grid-column:1/3"'}>${esc(g.text)}</span>${value ? `<strong>${esc(value)}<small>${esc(unit)}</small></strong>` : ''}${bar || ''}</div>`;
+    let body;
+    if (id === 'garages') {
+      body = `<div class="sub" style="margin:14px 0 12px">Freie Plätze</div>${list.map((g) => (g.free === null
+        ? row(g, '–', 'keine Angabe')
+        : row(g, String(g.free), { bad: 'fast voll', warn: 'wird voll' }[g.level] || (g.spaces ? `von ${g.spaces}` : 'frei'), g.spaces ? `<i><u style="width:${Math.max(3, g.share * 100).toFixed(0)}%"></u></i>` : ''))).join('')}`;
+    } else {
+      const part = (head, l) => (l.length ? `<h4>${head}</h4>${l.map((g) => (g.price ? row(g, g.price, 'je Stunde') : row(g, g.spaces ? String(g.spaces) : '', 'Plätze'))).join('')}` : '');
+      body = `${part('Kostenlos, dann Bahn oder Bus', list.filter((g) => !g.walk))}${part('Parken und zu Fuß weiter', list.filter((g) => g.walk))}<div class="sub" style="margin-top:14px">Wie viel gerade frei ist, melden diese Plätze nicht.</div>`;
+    }
+    const modes = tabs.length > 1 ? `<div class="modes">${tabs.map((t) => `<button class="btn${t[0] === id ? ' on' : ''}" data-tab="${t[0]}" aria-pressed="${t[0] === id}">${esc(t[1])}</button>`).join('')}</div>` : '';
+    return `<div class="veil"><div class="sheet wide" id="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div id="bigmap"></div><div class="side"><h2>${esc(title)}</h2>${modes}${body}<div class="f"><button class="x" id="close" style="margin-left:auto">${ic('close')}Schließen</button></div></div></div></div>`;
+  }
+
+  /** Was zum Parken am gewählten Ziel im Fenster steht. */
+  _lotText(p) {
+    const x = this._lotOf(p);
+    if (!x) return '';
+    if (x.busy) return '<div class="sub" style="margin-top:18px">Parkplatz wird gesucht …</div>';
+    if (x.failed) return '<div class="sub" style="margin-top:18px">Parkplätze sind gerade nicht abrufbar.</div>';
+    if (!x.lot) return '<div class="sub" style="margin-top:18px">In der Nähe ist kein Parkplatz eingetragen.</div>';
+    const l = x.lot;
+    return `<div class="via" style="margin-top:18px">Parken: ${esc(l.name || 'Parkplatz')}</div><div class="sub" style="margin-top:2px">${esc(parkingText(l))}</div>${l.near ? `<div class="sub" style="margin-top:2px">Näher dran: ${esc([l.near.name, parkingText(l.near)].filter(Boolean).join(', '))}</div>` : ''}`;
   }
 
   _mapSheet(o) {
@@ -1432,7 +1612,7 @@ class HaWeekendCard extends HTMLElement {
           : p.km !== null ? `<div class="big">${num(p.km)}<small>km Luftlinie</small></div>` : '';
         hint = way.line ? 'Die Linie zeigt die übliche Strecke, ohne Stau.' : p.km !== null ? 'Die gepunktete Linie zeigt nur die Richtung.' : '';
       }
-      side = `<button class="all" data-sel="">${ic('back')}Alle Ziele</button><h2>${esc(p.name)}</h2><div class="where">${esc([p.town, p.age ? `ab ${p.age} Jahren` : ''].filter(Boolean).join(', '))}</div>${tabs}${drive}${hint ? `<div class="sub">${hint}</div>` : ''}<hr>${p.note ? `<p>${esc(p.note)}</p>` : ''}${w ? `<div class="via" style="margin-top:16px">${p.when.name}: ${w.max}°, ${esc(w.text)}</div>` : ''}<div class="sub">${p.track ? 'Wegverlauf aus OpenStreetMap, vor Ort gilt die Beschilderung.' : 'Öffnungszeiten bitte vorher prüfen, die kennt die Karte nicht.'}</div>`;
+      side = `<button class="all" data-sel="">${ic('back')}Alle Ziele</button><h2>${esc(p.name)}</h2><div class="where">${esc([p.town, p.age ? `ab ${p.age} Jahren` : ''].filter(Boolean).join(', '))}</div>${tabs}${drive}${hint ? `<div class="sub">${hint}</div>` : ''}${o.mode === 'bike' ? '' : this._lotText(p)}<hr>${p.note ? `<p>${esc(p.note)}</p>` : ''}${w ? `<div class="via" style="margin-top:16px">${p.when.name}: ${w.max}°, ${esc(w.text)}</div>` : ''}<div class="sub">${p.track ? 'Wegverlauf aus OpenStreetMap, vor Ort gilt die Beschilderung.' : 'Öffnungszeiten bitte vorher prüfen, die kennt die Karte nicht.'}</div>`;
     } else {
       side = `<h2>Ausflugsideen</h2>${NAMES.map((n) => [n, o.list.filter((x) => x.when.name === n)]).filter((x) => x[1].length).map(([n, l]) => `<h4>${n}</h4>${l.map((x) => this._row(x, true)).join('')}`).join('')}`;
     }
@@ -1445,6 +1625,7 @@ class HaWeekendCard extends HTMLElement {
     if (o && o.type === 'plan' && !o.plan) o.plan = this._plans[o.key];
     if (!o || (o.type === 'plan' && !o.plan)) return '';
     if (o.type === 'map') return this._mapSheet(o);
+    if (o.type === 'parking') return this._parkSheet(o);
     let more = '';
     let body = '';
     let foot = '';
@@ -1485,6 +1666,13 @@ class HaWeekendCard extends HTMLElement {
       const f = cheapest(this._hass, this._fuelCfg(c));
       out.push(['fuel', 'Tanken', f ? `${f.fuel} für ${f.price.toFixed(2).replace('.', ',')} €` : 'Kein Preis', f ? f.name : 'keine offene Tankstelle gefunden']);
     }
+    const park = this._parkTabs();
+    if (park.length) {
+      const best = park[0][0] === 'garages' ? park[0][2][0] : null;
+      const text = !best ? ['Park & Ride', park[0][2].map((g) => g.short).join(', ')] : best.free === null ? ['Kein Empfang', 'Park & Ride antippen'] : [`${best.free} Plätze frei`, best.name];
+      if (best && best.free === null && park.length < 2) text[1] = 'keine aktuellen Zahlen';
+      out.push(['park_p', 'Parken', ...text, this._tap({ type: 'parking', tab: '' })]);
+    }
     const s = shops(days, now, this._sundays, c.holidays_west !== false);
     out.push(['shop', 'Geschäfte', s.title, s.text]);
     if (this._wasteCals.length) {
@@ -1492,7 +1680,7 @@ class HaWeekendCard extends HTMLElement {
       const lost = this._wasteCals.every((id) => this._down.has(id));
       out.push(['bin', 'Müll', w ? w.title : !this._ready ? 'Lädt …' : lost ? 'Kein Empfang' : 'Keine Abholung', w ? w.text : !this._ready ? '' : lost ? 'Kalender nicht lesbar' : 'in den nächsten Tagen']);
     }
-    return `<section class="foot" style="grid-template-columns:repeat(${out.length},minmax(0,1fr))">${out.map((f) => `<div class="c">${ic(f[0])}<div><h3>${f[1]}</h3><b class="cut">${esc(f[2])}</b><span>${esc(f[3])}</span></div></div>`).join('')}</section>`;
+    return `<section class="foot${out.length > 4 ? ' five' : ''}" style="grid-template-columns:repeat(${out.length},minmax(0,1fr))">${out.map((f) => `<${f[4] ? `button ${f[4]}` : 'div'} class="c">${ic(f[0])}<div><h3>${f[1]}</h3><b class="cut">${esc(f[2])}</b><span>${esc(f[3])}</span></div></${f[4] ? 'button' : 'div'}>`).join('')}</section>`;
   }
 
   _render() {
@@ -1591,7 +1779,7 @@ ${this._sources.length ? `<button class="again${this._busy ? ' on' : ''}" id="ag
 ${this._foot(week, now)}${this._sheet()}`;
     if (this._ready && this._wxTried) this._drives([...new Map([...picked, ...days.flatMap((x) => [...(x.plan || []).filter((s) => s.kind === 'place').map((s) => s.item), ...x.pick.map((e) => venue(e, near)).filter(Boolean)])].map((p) => [p.name, p])).values()]);
     const mapEl = dots.length ? this._map('small', dots, MAP_W, MAP_H) : null;
-    const bigEl = this._open && this._open.type === 'map' ? this._bigMap() : null;
+    const bigEl = this._open && this._open.type === 'map' ? this._bigMap() : this._open && this._open.type === 'parking' ? this._parkMap(...[this._parkTab(this._open)].map((t) => [t[0], t[2]])[0]) : null;
     if (html === this._html && bigEl === this._bigEl) return;
     this._html = html;
     this._bigEl = bigEl;
